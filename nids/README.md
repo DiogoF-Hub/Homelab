@@ -49,7 +49,7 @@ OPNsense (router/firewall, VLAN routing)
 S1 MS308E (2.5G, first hop)  <-- port mirror: source port 8 -> destination port 3
                                                                       |
                                                          eth0 (capture) nids-home
-                                                         eth1 (management) -> a normal switch port
+                                                         eth1 (management) -> S1 port 4 (VLAN SIEM)
 ```
 
 | Mirror setting | Value |
@@ -57,6 +57,9 @@ S1 MS308E (2.5G, first hop)  <-- port mirror: source port 8 -> destination port 
 | Source port | **8**, the OPNsense trunk (member of every VLAN) |
 | Destination port | **3**, cabled to the Pi's eth0 |
 | Direction | Tx and Rx (no toggle in the switch UI, both by default, verified) |
+| Port 3's own VLAN | **999** (`dead`): only member, untagged, PVID 999; out of every other VLAN |
+
+**Port 3 is a dead end on its own.** The MS308E has no switch to stop a mirror destination from accepting traffic ("allow ingress" doesn't exist on it). So port 3 sits alone in VLAN 999, a VLAN no other port and no OPNsense interface has: a frame sent into port 3 can't reach any host, any VLAN or the firewall. If eth0 ever got an address back (a config mistake, or an attacker on the Pi), it still couldn't reach the network through that cable. Mirroring is unaffected: the copied frames still come out of port 3 (checked 2026-11-28, `eve.json` kept growing).
 
 **Why port 8:** everything that reaches OPNsense crosses its trunk,
 inter-VLAN traffic included (it hairpins up to the router and back), so one
@@ -108,8 +111,8 @@ sudo nmcli connection up "Wired connection 1"
 ```
 
 A capture NIC should answer to nothing and reach nothing. With the switch
-side (a mirror destination, "allow ingress" to be turned off), eth0 is a
-one-way tap. Done only after checking the two ways back in: the HDMI console
+side (port 3 alone in the dead VLAN 999, see above), eth0 is a one-way tap
+even if its addressing came back. Done only after checking the two ways back in: the HDMI console
 (Pi OS Lite still gives a text login there, no network needed) and SSH on
 eth1. (Tailscale was the second way in until 2026-11-26, now removed.)
 
@@ -117,7 +120,9 @@ Security model, two interfaces with opposite properties:
 - **Capture (eth0):** one-way, can't pivot, nothing to isolate.
 - **Management (eth1):** a normal host with an IP. This is the real attack
   surface and the only way data could leave if the box were compromised. It
-  moves into the SIEM VLAN next to wazuh-home (to-do below).
+  sits in the SIEM VLAN next to wazuh-home (S1 port 4, untagged + PVID 30,
+  since 2026-11-28), where OPNsense only lets it reach the Pi-hole, NTP and
+  the internet on 80/443.
 
 ## Boot from NVMe
 
@@ -669,8 +674,8 @@ Every config above is also a file in this folder, as it is on the Pi:
 ## To do
 
 - [x] **Vault VM only** (done 2026-11-27): see "suricata.yaml: Vault VM traffic only" above.
-- [ ] Mirror port on the switch: "allow ingress" off, so eth0 can only receive.
-- [ ] Management NIC into the SIEM VLAN, next to wazuh-home: the agent then reaches the manager without crossing the firewall, and no LAN device can reach the sensor. Needs its own egress rule for apt (Raspberry Pi OS uses port 80) and `suricata-update` (443).
+- [x] Mirror port can't send into the network (done 2026-11-28): the MS308E has no "allow ingress" switch, so port 3 is alone in the dead VLAN 999 instead.
+- [x] Management NIC in the SIEM VLAN (done 2026-11-28), next to wazuh-home: the agent reaches the manager without crossing the firewall, and no LAN device can reach the sensor. Own egress rule for apt (Raspberry Pi OS uses port 80); `suricata-update` uses 443.
 - [x] Host hardening, the same set as the VMs (the Wazuh CIS Debian 13 benchmark gave 43%): done: modules, io_uring, sudo, `/dev/shm`, radios, tools, sshd on 2222 + fail2ban, `fetcher`, logs to `/srv/logs` + the TrueNAS pull, UFW, Tailscale removed.
 - [ ] Weekly `suricata-update` timer (plus a reload): rules have only been updated by hand.
 - [ ] Discord threshold for Suricata alerts: only level 12 and up.
