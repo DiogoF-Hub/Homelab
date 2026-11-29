@@ -1,0 +1,11 @@
+# dmz-gw: /etc/logrotate.d/vault-dns (the DNS sidecar's output log)
+/var/log/vault-dns/events.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 root root
+}

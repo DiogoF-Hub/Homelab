@@ -39,6 +39,10 @@ ratio() {
   awk -v a="$1" -v b="$2" 'BEGIN { if (b > 0) printf "%.2f:1", a / b; else print "-" }'
 }
 
+bytes_to_gib() {
+  awk -v b="$1" 'BEGIN { printf "%.0fG", b / 1073741824 }'
+}
+
 # Prints the value of one key from the main section of a VM config file.
 # Stops at the first [section] so snapshot and pending values are ignored.
 conf_value() {
@@ -252,6 +256,46 @@ if command -v zpool >/dev/null 2>&1; then
   echo ""
   echo "  Health check: $(zpool status -x 2>/dev/null | head -1)"
   echo ""
+
+  # Room for new VM disks, per Proxmox ZFS storage (zfspool in storage.cfg).
+  # FREE above is the raw pool; "Free for new VM disks" is what ZFS really
+  # lets you use (it keeps a small reserve). Keeping a pool under 80% full
+  # keeps ZFS fast, hence the "comfortable" line. VM disks are thin, so the
+  # size given to them can be larger than what they really use.
+  if [ -r /etc/pve/storage.cfg ]; then
+    ZFS_STORAGES=$(awk '
+      /^zfspool:/                    { name = $2 }
+      /^[[:space:]]+pool / && name   { print name, $2; name = "" }
+    ' /etc/pve/storage.cfg)
+
+    while read -r storage dataset; do
+      if [ -z "$storage" ]; then
+        continue
+      fi
+      pool="${dataset%%/*}"
+
+      avail=$(zfs list -Hp -o avail "$dataset" 2>/dev/null)
+      pool_size=$(zpool list -Hp -o size "$pool" 2>/dev/null)
+      pool_alloc=$(zpool list -Hp -o alloc "$pool" 2>/dev/null)
+      if [ -z "$avail" ] || [ -z "$pool_size" ] || [ -z "$pool_alloc" ]; then
+        continue
+      fi
+
+      comfortable=$(( pool_size * 8 / 10 - pool_alloc ))
+      if [ "$comfortable" -lt 0 ]; then
+        comfortable=0
+      fi
+
+      disk_given=$(zfs list -Hp -r -t volume -o volsize "$dataset" 2>/dev/null | awk '{ sum += $1 } END { printf "%d", sum }')
+      disk_used=$(zfs list -Hp -r -t volume -o used "$dataset" 2>/dev/null | awk '{ sum += $1 } END { printf "%d", sum }')
+
+      echo "  Storage $storage ($dataset):"
+      echo "    Free for new VM disks:  $(bytes_to_gib "$avail")"
+      echo "    Comfortable to use:     $(bytes_to_gib "$comfortable")  (keeps the pool under 80% full)"
+      echo "    VM disks given / used:  $(bytes_to_gib "$disk_given") / $(bytes_to_gib "$disk_used")  (thin: only 'used' takes space)"
+      echo ""
+    done <<< "$ZFS_STORAGES"
+  fi
 fi
 
 # 8. CPU vulnerabilities

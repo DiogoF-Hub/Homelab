@@ -1,7 +1,11 @@
 <!--
-  Pi-hole VM: Wazuh agent <localfile> blocks.
+  dmz-gw (the host running the pihole-ftl-tail sidecar): Wazuh agent
+  <localfile> blocks. dmz-gw's deployed copy is
+  Vaultwarden/dmz-gw/agent-localfile.xml (same block, short header).
+  Until the Vault VM's cutover (2026-11-28) this ran on the LAN Pi-hole
+  VM.
 
-  Append this inside any <ossec_config> block in the Pi-hole VM's
+  Append this inside any <ossec_config> block in that host's
   /var/ossec/etc/ossec.conf, then restart the agent:
       sudo systemctl restart wazuh-agent
 
@@ -17,9 +21,8 @@
   fields qtype / query / status / status_code / blocked / forward.
 
   Lives in its own subdirectory so logrotate can target the dir
-  cleanly. Rotation handled by /etc/logrotate.d/vault-dns (host-side
-  config; canonical text in Vaultwarden/README.md § Log Rotation →
-  LAN Pi-hole VM): daily, keep 14 compressed.
+  cleanly. Rotation handled by /etc/logrotate.d/vault-dns (repo copy
+  Vaultwarden/dmz-gw/logrotate-vault-dns): daily, keep 14 compressed.
 
   log_format=json tells the agent to ship raw JSON lines; Wazuh's
   built-in JSON decoder on the manager auto-extracts every key into

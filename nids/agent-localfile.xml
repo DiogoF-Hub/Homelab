@@ -1,0 +1,7 @@
+<!-- Suricata IDS - eve.json ingestion (nids-home) -->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/suricata/eve.json</location>
+  </localfile>
+</ossec_config>

@@ -1,0 +1,24 @@
+# Root crontab on nids-home (Raspberry Pi 5, Suricata IDS sensor).
+#
+# Install with: sudo crontab -e (as root) and paste the line(s) below.
+# Verify with:  sudo crontab -l
+#
+# Nightly: /root/nids/main.sh (apt update / full-upgrade / autoremove, EEPROM
+# check, reboot only if needed). Same script pattern and same cron line on
+# every host, only the path and the time differ. See ./main.sh for the full flow.
+#
+# Nightly order across the hosts, each run well clear of the one before:
+#   03:30 wazuh-home   /root/wazuh/main.sh   first: if it reboots, the
+#                                            manager is back before the
+#                                            other hosts' events arrive
+#   04:15 Pi-hole VM   /root/pihole/main.sh  done before the Vault VM
+#                                            needs its DNS + Squid
+#   04:30 dmz-gw       /root/dmzgw/main.sh   done before the Vault VM
+#                                            needs its DNS + Squid
+#   04:45 nids-home    /root/nids/main.sh
+#   05:00 edge VPS     /root/vps/main.sh
+#   05:00 pve-home     /root/pve/main.sh     check only, never upgrades
+#   05:35 Vault VM     Vaultwarden/root_crontab.txt
+#
+# Format: minute hour day-of-month month day-of-week command
+45 4 * * * /bin/bash -lc '/root/nids/main.sh' > /dev/null 2>&1

@@ -55,6 +55,18 @@ log "fixing any pending dpkg state (dpkg --configure -a)"
 dpkg --configure -a >> "$PHASE_LOG" 2>&1 \
     || fail "dpkg --configure -a failed" 30
 
+# A remote (WPK) agent upgrade from wazuh-home installs the package with
+# dpkg, which drops the apt hold. Set it again before apt runs, so this host
+# never installs a newer agent than the manager. Idempotent: does nothing
+# when the hold is already there.
+if dpkg -s wazuh-agent >/dev/null 2>&1 && [ -z "$(apt-mark showhold wazuh-agent)" ]; then
+    if apt-mark hold wazuh-agent >> "$PHASE_LOG" 2>&1; then
+        log "wazuh-agent was not held (reset by a WPK upgrade), held again"
+    else
+        warn "could not hold wazuh-agent"
+    fi
+fi
+
 # --- apt update -----------------------------------------------------------
 
 log "apt-get update"

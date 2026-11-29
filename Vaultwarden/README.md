@@ -15,7 +15,7 @@ The setup is designed for **secure self-hosted password management**, with:
 * **Edge VPS doing TCP passthrough back home via WireGuard** as the public-facing edge today (CGNAT at home, plus a hard "no third-party TLS termination for a password manager" stance). A small Hetzner Cloud VPS runs nginx as a raw TCP stream proxy with PROXY protocol, forwarding ports 80/443 through an encrypted WG tunnel to the home BunkerWeb VM. **TLS terminates at home, not on the VPS**, the Let's Encrypt private key never leaves the BunkerWeb container. Full provisioning runbook in [`vps/README.md`](vps/README.md). Two other compose flavors (`cf-tunnel.yml` for Cloudflare Tunnel, `public-http01.yml` for direct exposure with HTTP-01 ACME) are kept in the repo as reference for anyone evaluating different deployment options for their own setup, but I'm not running them.
 * **[BunkerWeb reverse proxy + WAF](#%EF%B8%8F-bunkerweb-reverse-proxy--waf)** for HTTPS, security headers, ACME via DNS-01, CRS-based WAF, country/UA blacklists, rate limits, and the CrowdSec bouncer
 * **[Containerized CrowdSec](#%EF%B8%8F-crowdsec-integration)** with custom Vaultwarden parsers, scenarios, and whitelists; bans enforced at **two layers**, inline at BunkerWeb (HTTP 403) and at the edge VPS via `crowdsec-firewall-bouncer-nftables` (TCP drop), both pulling from the same home LAPI
-* **Outbound HTTP/HTTPS via [Squid on the LAN Pi-hole VM](#-outbound-httphttps-proxy-squid-on-the-lan-pi-hole-vm)** (domain allowlist–enforced) and **[outbound DNS via the homelab's LAN Pi-hole](#-outbound-dns-via-the-lan-pi-hole--wazuh-visibility)**, with every Vault VM query shipped into Wazuh as a level-3 alert via a custom decoder + rule chain (see `wazuh-home/`)
+* **Outbound HTTP/HTTPS via [Squid on dmz-gw](#-outbound-httphttps-proxy-squid-on-dmz-gw)** (domain allowlist–enforced) and **[outbound DNS via dmz-gw's Pi-hole](#-outbound-dns-via-the-dmz-gw-pi-hole--wazuh-visibility)**, a small gateway VM in its own VLAN,, with every Vault VM query shipped into Wazuh as a level-3 alert via a custom decoder + rule chain (see `wazuh-home/`)
 * **[Daily automated maintenance](#-automation-scripts)** via `main.sh`: [age](https://github.com/FiloSottile/age)-encrypted backups [minisign](https://jedisct1.github.io/minisign/)-signed for tamper detection, image updates, full system update, and reboot
 * **[Automated off-site replication](#-automation-scripts)** to TrueNAS and Hetzner Storage Box
 * **Cloudflare DNS-side hardening** (CAA records, HSTS Preload, DNSSEC). Cloudflare is **DNS-only (grey cloud)** in this deployment, no proxying. The previous edge-side policies (Full SSL, Cloudflare Access on `/admin`, geo-blocking at edge, etc.) are kept in the [Cloudflare section](#cloudflare) for reference but aren't in use today. See that section for the full breakdown of what's currently active vs. reference-only
@@ -44,6 +44,9 @@ vaultwarden/
 ├── poduser_crontab.txt                        # Crontab entries for poduser (container @reboot startup)
 ├── root_crontab.txt                           # Crontab entries for root automation (nightly main.sh)
 ├── vault-shutdown.service                     # systemd unit: podman-compose down on every shutdown/reboot (REBUILD.md Phase 14)
+│
+├── host-config/                               # Vault VM config files as deployed: proxy env (5 files), logrotate (3), poduser's registries.conf, pcup/pcdown
+├── host-hardening/                            # Vault VM hardening files as deployed: sshd, fail2ban, sudo + its log, the five modprobe files, sysctl (several shared with the VPS and dmz-gw)
 │
 ├── bunkerweb/                                 # Mounted into the BunkerWeb container
 │   ├── security.txt                           # Vulnerability-reporting contact (served at /.well-known/security.txt)
@@ -77,9 +80,12 @@ vaultwarden/
 │   └── whitelists/
 │       └── admin-diagnostics.yaml             # Drops Vaultwarden's intentional /admin/diagnostics 4xx probes
 │
-├── squid/                                     # Targets the LAN Pi-hole VM, which also runs Squid (the Vault VM's HTTP/HTTPS egress chokepoint)
-│   ├── squid.conf                             # Block for the top of the VM's squid.conf: Vault VM only, allowlisted domains only
-│   └── vault_domains_allow_proxy.txt          # List of domains allowed for the Squid proxy
+├── dmz-gw/                                    # Targets the DMZ gateway VM (dmzgw-home), the Vault VM's DNS + HTTP/HTTPS egress in its own VLAN (since 2026-11-28); see dmz-gw/README.md
+│   ├── README.md
+│   ├── host-hardening/                        # sshd_config, jail.local and sysctl files for this VM (the shared ones are in host-hardening/)
+│   └── squid/                                 # Squid block + allowlist, as deployed on dmz-gw
+│       ├── squid.conf                         # Block for the top of the VM's squid.conf: Vault VM only, allowlisted domains only
+│       └── vault_domains_allow_proxy.txt      # List of domains allowed for the Squid proxy
 │
 ├── vps/                                       # Targets the public-facing edge VPS (Hetzner CX23, Falkenstein/fsn1) doing TCP passthrough back to the home BunkerWeb VM via WireGuard, with PROXY protocol so the real client IP survives the chain
 │   ├── README.md                              # Full VPS provisioning + operations doc; architecture, hardening, OPNsense WG setup, PROXY-protocol setup
@@ -90,11 +96,11 @@ vaultwarden/
 │   └── wireguard/
 │       └── wg0.conf.template                  # WG tunnel config template (10.10.10.0/30, point-to-point with OPNsense)
 │
-├── wazuh-home/                                # Targets the wazuh-home VM (Wazuh manager) + sidecars on the Vault VM and LAN Pi-hole VM. Visibility + per-source Discord alerting across 8 pipelines (DNS / ModSecurity / fail2ban / Squid / maintenance / host maintenance / dpkg config files / OPNsense firewall); see wazuh-home/README.md. Snippets grouped one folder per pipeline
+├── wazuh-home/                                # Targets the wazuh-home VM (Wazuh manager) + sidecars on the Vault VM and dmz-gw. Visibility + per-source Discord alerting across 8 pipelines (DNS / ModSecurity / fail2ban / Squid / maintenance / host maintenance / dpkg config files / OPNsense firewall); see wazuh-home/README.md. Snippets grouped one folder per pipeline
 │   ├── README.md                              # Architecture, apply order, verification for all eight pipelines + the Discord integrator
 │   ├── dns/                                   # DNS pipeline (Pi-hole FTL)
 │   │   ├── manager-rules.xml                  # DNS rules 100250-100253 (base / resolved L3 / Pi-hole-policy block L6 / upstream no-answer L4)
-│   │   └── pihole-agent.localfile.xml         # <localfile> for the Pi-hole VM's agent (tails the sidecar's vault-dns/events.log)
+│   │   └── pihole-agent.localfile.xml         # <localfile> for the agent next to the sidecar (dmz-gw; tails vault-dns/events.log)
 │   ├── modsec/                                # ModSecurity pipeline (BunkerWeb WAF)
 │   │   ├── manager-modsec-rules.xml           # rules 100300-100305 (base / band none L3 / low|mid L7 / high L11 / response flagged L12 / real client blocked L12) + 100320-100321 (bw_deny, L3)
 │   │   └── vault-modsec-agent.localfile.xml   # Vault VM agent tails the modsec-tail sidecar's events.log
@@ -105,6 +111,8 @@ vaultwarden/
 │   ├── maintenance/                           # maintenance pipeline (nightly main.sh run summary)
 │   │   ├── manager-maint-rules.xml            # rules 100500 (base) + 100501 (run ok, L3) + 100502 (run degraded|fail, L11); match the derived vw_sev field, not the static status
 │   │   └── vault-maint-agent.localfile.xml    # Vault VM agent tails the JSON status log (single stable path)
+│   ├── squid/                                 # Squid pipeline: the built-in rules alert on denials only
+│   │   └── manager-squid-rules.xml            # rule 100800 (L3, group squid_allowed): every allowed request reaches the alerts index too
 │   ├── manager/                               # manager-wide config (not pipeline-specific)
 │   │   └── manager-global.snippet.xml         # logall_json toggle for the wazuh-home <global> block
 │   ├── integrations/                          # the Discord integrator + its routing blocks
@@ -112,14 +120,14 @@ vaultwarden/
 │   │   ├── manager-discord-integration.xml    # <integration> blocks (one per source) routing alerts to the integrator
 │   │   └── discord-webhooks.json.example      # template for the manager's discord-webhooks.json (every webhook key + mention)
 │   └── sidecar/                               # log-flattening daemons, one dir per host
-│       ├── pihole/                            # runs on the LAN Pi-hole VM
+│       ├── pihole/                            # runs on dmz-gw (on the LAN Pi-hole VM until 2026-11-28)
 │       │   ├── pihole-ftl-tail.py             # polls FTL SQLite DB, emits one JSON event per query
 │       │   └── pihole-ftl-tail.service        # systemd unit (root, hardened, 10s polling tick)
 │       └── vault/                             # runs on the Vault VM
 │           ├── modsec-tail.py                 # flattens modsec_audit.log JSON into clean events
 │           └── modsec-tail.service            # systemd unit (dedicated modsectail user, hardened)
 │
-├── vault_domains_allow_dns.txt                # Pi-hole allowlist for the vaultwarden-vm group (mirror of squid/vault_domains_allow_proxy.txt in gravity/ABP syntax)
+├── vault_domains_allow_dns.txt                # Pi-hole allowlist for the Vault VM (dmz-gw Pi-hole, Default group; mirror of dmz-gw/squid/vault_domains_allow_proxy.txt in gravity/ABP syntax)
 │
 ├── scripts/                                   # Repo-side split by lifecycle / target user; root_scripts/ + setups_scripts/ deploy as they are under /root/vault/ on the VM
     ├── root_scripts/                          # Recurring scripts run by root nightly via cron
@@ -136,7 +144,8 @@ vaultwarden/
     ├── poduser_scripts/                       # Deploys to poduser's home
     │   └── start-containers.sh                # @reboot cron target, waits for net+DNS, then podman-compose up -d
     └── truenas_scripts/                       # Runs on the TrueNAS host, not the VM
-        └── truenas-script.sh                  # Pulls backups + logs from VM, then pushes to Hetzner Storage Box
+        ├── truenas-script.sh                  # Pulls backups + logs from VM, then pushes to Hetzner Storage Box
+        └── truenas-script.env.example         # Template for its host values (hosts, ports, keys, Storage Box), the real one stays on TrueNAS
 
 ```
 
@@ -149,10 +158,10 @@ The stack lives on four machines. Two sit on the inbound request path, in this o
 1. **Edge VPS** (Hetzner Cloud, Falkenstein): the public-facing entry point doing TCP passthrough back home over WireGuard
 2. **Home BunkerWeb VM** (Proxmox, VLAN-tagged onto VLAN-DMZ): where TLS actually terminates and the Vaultwarden + BunkerWeb + CrowdSec containers run
 
-Two more on the home LAN support it:
+Two more, each in its own VLAN, support it:
 
-3. **LAN Pi-hole VM** (Proxmox, `192.168.173.2`): the Vault VM's **two egress chokepoints**: Pi-hole for DNS and Squid for HTTP/HTTPS, both locked to the Vault VM's allowlists (the only other ways out are SMTP to Mailjet and NTP, see the firewall table). Until October 2026 these were two separate Ubuntu VMs (Pi-hole and `proxy-home`); they now share one Debian 13 VM
-4. **`wazuh-home` VM** (Proxmox, `192.168.173.10`, Debian 13, 8 GB RAM): the Wazuh manager + indexer + dashboard that receives the agents of the Vault VM and the Pi-hole VM and posts the Discord alerts. Alerts are kept 180 days and archives 30 days ([retention setup](wazuh-home/README.md#retention-and-indexer-sizing-manager-host)). **Own resolver**: `/etc/resolv.conf` pinned to `1.1.1.3` (dhcpcd `nohook resolv.conf`), not to the Pi-hole, so the Discord alerts still go out while Pi-hole is down; see [`wazuh-home/README.md`](wazuh-home/README.md#discord-notifications-custom-discord-integrator)
+3. **`dmz-gw` VM** (`dmzgw-home`, Proxmox, `192.168.55.2` in VLAN 55): the Vault VM's **two egress chokepoints**: Pi-hole for DNS and Squid for HTTP/HTTPS, both locked to the Vault VM's allowlists (the only other ways out are SMTP to Mailjet and NTP, see the firewall table). Until 2026-11-28 both ran on the LAN Pi-hole VM (and before October 2026 on two separate Ubuntu VMs, Pi-hole and `proxy-home`); moving them to their own VLAN left the Vault VM with no path to the LAN at all. Details in [`dmz-gw/README.md`](dmz-gw/README.md)
+4. **`wazuh-home` VM** (Proxmox, `192.168.30.2` in VLAN 30, Debian 13, 10 GB RAM): the Wazuh manager + indexer + dashboard that receives the agents of every host (Vault VM, dmz-gw, the LAN Pi-hole VM, the Suricata sensor, the Proxmox host, the edge VPS) and posts the Discord alerts. Alerts are kept 180 days and archives 30 days ([retention setup](wazuh-home/README.md#retention-and-indexer-sizing-manager-host)). **Own resolvers**: Quad9 and Cloudflare (`1.1.1.3`) from its DHCP mapping, not the Pi-hole, so the Discord alerts still go out while the Pi-hole is down; see [`wazuh-home/README.md`](wazuh-home/README.md#discord-notifications-custom-discord-integrator)
 
 ### **Edge VPS (Hetzner Cloud CX23, Falkenstein)**
 
@@ -205,6 +214,8 @@ sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
 echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/99-rootless-podman.conf
 ```
 
+Repo copy as deployed: [`host-hardening/rootless-podman.conf`](host-hardening/rootless-podman.conf).
+
 Verify:
 
 ```bash
@@ -232,27 +243,29 @@ echo "net.core.rmem_max=7500000" | tee -a /etc/sysctl.d/99-udp-buffer.conf
 echo "net.core.wmem_max=7500000" | tee -a /etc/sysctl.d/99-udp-buffer.conf
 ```
 
+Repo copy as deployed: [`host-hardening/udp-buffer.conf`](host-hardening/udp-buffer.conf).
+
 This is a host-level kernel setting, it applies to all containers running on the VM.
 
-### **LAN Pi-hole VM (Pi-hole + Squid)**
+### **dmz-gw VM (Pi-hole + Squid, own VLAN)**
 
-Both of the Vault VM's outbound chokepoints run on this one VM. It used to be two: an Ubuntu Server VM for Pi-hole and an Ubuntu `proxy-home` VM for Squid. In October 2026 they were merged into **one Debian 13 VM** that took over the Pi-hole's IP, to free a VM's worth of RAM on the Proxmox host. The trade-off is that both egress gates now sit on one box, so its hardening and its Wazuh agent matter twice.
+Both of the Vault VM's outbound chokepoints run on this one small VM, alone in its own VLAN (DMZGW). It replaced the LAN Pi-hole VM in that role on 2026-11-28: the Vault VM, the only internet-facing VM, now has no path to the home LAN at all, and the LAN Pi-hole only serves the LAN again. The trade-off is unchanged: both egress gates sit on one box, so its hardening and its Wazuh agent matter twice. Full build notes: [`dmz-gw/README.md`](dmz-gw/README.md).
 
 #### **VM Configuration**
-* **OS**: Debian 13, 2 vCPU, 2 GB RAM, 32 GB disk, on the LAN VLAN (VLAN tag 10 on the VLAN-aware bridge)
-* **Address**: `192.168.173.2` by DHCP, pinned through a static mapping in OPNsense; also on the tailnet as `pihole` (`100.126.60.47`)
-* **Own resolver**: `/etc/resolv.conf` pinned to `1.1.1.3` (dhcpcd `nohook resolv.conf`), not to its own Pi-hole, so the host, apt and Squid keep resolving while the Pi-hole container is down
+* **OS**: Debian 13, 2 vCPU, 2 GB RAM, 32 GB disk, VLAN tag 55 on the VLAN-aware bridge
+* **Address**: `192.168.55.2` by DHCP, pinned through a static mapping in OPNsense; no Tailscale
+* **Own resolvers**: Quad9 and Cloudflare (`1.1.1.3`) from the VLAN's DHCP, not its own Pi-hole, so the host, apt and Squid keep resolving while the Pi-hole container is down. Its Pi-hole only serves the Vault VM
 
 #### **What runs on it**
 | Component | Role for the Vault VM | Config |
 |---|---|---|
-| **Pi-hole** + `dnsproxy` (Docker, host network) | DNS chokepoint: strict `vaultwarden-vm` allowlist group, DoH upstream to Cloudflare Family | [`../PiHole/`](../PiHole/), [`vault_domains_allow_dns.txt`](vault_domains_allow_dns.txt) |
-| **Squid** (`apt install squid`, port 3128) | HTTP/HTTPS chokepoint: domain allowlist, and only `192.168.50.3` may use it | [`squid/`](squid/) |
+| **Pi-hole** + `dnsproxy` (rootless Podman, `poduser`, host network) | DNS chokepoint: the Vault allowlist on Pi-hole's Default group (the Vault VM is its only client), DoH upstream to Quad9 | [`dmz-gw/docker-compose.yml`](dmz-gw/docker-compose.yml), [`vault_domains_allow_dns.txt`](vault_domains_allow_dns.txt) |
+| **Squid** (`apt install squid`, port 3128, hardened systemd drop-in + AppArmor) | HTTP/HTTPS chokepoint: domain allowlist, and only `192.168.50.3` may use it | [`dmz-gw/squid/`](dmz-gw/squid/) |
 | **`pihole-ftl-tail`** sidecar (systemd) | Turns every Vault VM DNS query into a JSON event for Wazuh | [`wazuh-home/sidecar/pihole/`](wazuh-home/sidecar/pihole/) |
-| **Wazuh agent** (`pihole-home`) | Ships the sidecar's events, Squid's `access.log` and `fail2ban.log` to `wazuh-home` | [`wazuh-home/`](wazuh-home/) |
-| **fail2ban** | Host protection (sshd jail: 3 tries in 10 min, 1 h ban) | |
+| **Wazuh agent** (`dmzgw-home`) | Ships the sidecar's events, Squid's `access.log` and the nightly status line to `wazuh-home` | [`wazuh-home/`](wazuh-home/) |
+| **fail2ban**, **UFW** | Host protection; UFW only lets the Vault VM reach 53 and 3128 | [`dmz-gw/host-hardening/`](dmz-gw/host-hardening/) |
 
-The nightly `main.sh` (gravity update, image + system update, reboot) runs at 04:15; Squid and DNS are briefly down during that reboot. The details for each piece are in [Outbound HTTP/HTTPS proxy](#-outbound-httphttps-proxy-squid-on-the-lan-pi-hole-vm) and [Outbound DNS](#-outbound-dns-via-the-lan-pi-hole--wazuh-visibility) below.
+The nightly `main.sh` (gravity update, image + system update, reboot only when needed) runs at 04:30, before the Vault VM's 05:35 run that needs it. The details for each piece are in [Outbound HTTP/HTTPS proxy](#-outbound-httphttps-proxy-squid-on-dmz-gw) and [Outbound DNS](#-outbound-dns-via-the-dmz-gw-pi-hole--wazuh-visibility) below.
 
 ---
 
@@ -827,21 +840,24 @@ The Vaultwarden service is isolated on its **own VLAN (VLAN-DMZ)** behind strict
 
 | # | Action | Protocol  | Source     | Destination                                                                                 | Port     | Description                        | Log |
 |---|--------|-----------|-----------|---------------------------------------------------------------------------------------------|----------|-------------------------------------|-----|
-| 1 | Pass   | TCP       | VLAN-DMZ  | 192.168.173.2 (LAN Pi-hole VM, Squid)                                                      | 3128     | Allow HTTP/HTTPS egress via Squid  | Yes |
-| 2 | Pass   | TCP/UDP   | VLAN-DMZ  | 192.168.173.2 (LAN Pi-hole VM)                                                              | 53       | Allow DNS via Pi-hole              | Yes |
+| 1 | Pass   | TCP       | VLAN-DMZ  | DMZGW (`192.168.55.2`, dmz-gw's Squid)                                                     | 3128     | Allow HTTP/HTTPS egress via Squid  | Yes |
+| 2 | Pass   | TCP/UDP   | VLAN-DMZ  | DMZGW (`192.168.55.2`, dmz-gw's Pi-hole)                                                   | 53       | Allow DNS via Pi-hole              | Yes |
 | 3 | Block  | Any       | VLAN-DMZ  | (Any other VLANs)                                                                           | Any      | Block DMZ to other VLANs           | Yes |
 | 4 | Pass   | UDP       | VLAN-DMZ  | This Firewall                                                                              | 123      | Allow NTP                          | Yes |
-| 5 | Pass   | UDP       | VLAN-DMZ  | [Cloudflare_IPs](https://www.cloudflare.com/ips/)                                          | 7844 | Allow QUIC from Cloudflare (cf-tunnel reference flavor only; not used today) | Yes |
+| 5 | Pass   | UDP       | VLAN-DMZ  | [Cloudflare_IPs](https://www.cloudflare.com/ips/)                                          | 7844 | Allow QUIC from Cloudflare (cf-tunnel reference flavor only; disabled today) | Yes |
 | 6 | Pass   | TCP       | VLAN-DMZ  | Mailjet_SMTP (`in-v3.mailjet.com`)                                                          | 587      | Allow SMTP                         | Yes |
+| 7 | Pass   | TCP       | VLAN-DMZ  | WAZUH (`192.168.30.2`, wazuh-home)                                                          | 1514, 1515 (`Wazuh_Agent_Ports`) | Allow the Wazuh agent (events 1514, enrolment 1515) | Yes |
 
-Rules 1 and 2 are the two outbound chokepoints, both on the LAN Pi-hole VM. Rule 1 points at its Squid (HTTP/HTTPS); rule 2 points at its Pi-hole (DNS, with logging shipped into Wazuh, see [Outbound DNS via the LAN Pi-hole + Wazuh visibility](#-outbound-dns-via-the-lan-pi-hole--wazuh-visibility)). Both allows sit **above** the catch-all VLAN block (rule 3), so DMZ → chokepoint traffic is permitted before the catch-all denies everything else cross-VLAN.
+Rule 7 sits first in OPNsense, above rule 1; it's listed last so the rule numbers used elsewhere in these docs stay the same. It's the only way the Vault VM reaches the home network: its Wazuh agent talking to the manager in VLAN 30.
+
+Rules 1 and 2 are the two outbound chokepoints, both on dmz-gw (`DMZGW` is an OPNsense alias for its address). Rule 1 points at its Squid (HTTP/HTTPS); rule 2 points at its Pi-hole (DNS, with logging shipped into Wazuh, see [Outbound DNS via the dmz-gw Pi-hole + Wazuh visibility](#-outbound-dns-via-the-dmz-gw-pi-hole--wazuh-visibility)). dmz-gw's own VLAN has the mirror rules (only the Vault VM may reach 53 and 3128, and dmz-gw itself reaches only the internet), so neither side has a path to the home LAN. Both allows sit **above** the catch-all VLAN block (rule 3), so DMZ → chokepoint traffic is permitted before the catch-all denies everything else cross-VLAN.
 
 Every block from or to the Vault VM (rule 3, and OPNsense's logged default deny for everything else, e.g. the VM trying the internet directly instead of Squid) reaches Wazuh over syslog and pings #firewall on Discord, see [`wazuh-home/README.md` § Firewall blocks](wazuh-home/README.md#firewall-blocks-opnsense-syslog).
 
-Rule 5 (UDP/7844 to Cloudflare IPs) is only meaningful when running the `cf-tunnel` reference flavor: that's how `cloudflared` reaches Cloudflare's edge to establish the outbound tunnel. The current `public-dns01` + edge VPS setup doesn't need this rule, but it's kept in the table since deleting it would only matter on a clean rebuild and removing it doesn't break anything actively running.
+Rule 5 (UDP/7844 to Cloudflare IPs) is only meaningful when running the `cf-tunnel` reference flavor: that's how `cloudflared` reaches Cloudflare's edge to establish the outbound tunnel. The current `public-dns01` + edge VPS setup doesn't need it, so the rule and its `Cloudflare_IPs` alias are kept but **disabled** (a disabled alias stops downloading Cloudflare's list every hour). Going back to the tunnel means enabling both.
 
 📄 **References**:
-- `squid/vault_domains_allow_proxy.txt` contains all domain allowlists configured in the Squid proxy
+- `dmz-gw/squid/vault_domains_allow_proxy.txt` contains all domain allowlists configured in the Squid proxy
 - [Cloudflare IP Ranges](https://www.cloudflare.com/ips/) are used to allow QUIC traffic when the `cf-tunnel` reference flavor is in use (rule 5 above)
 
 ### **Inbound from the edge VPS via WireGuard**
@@ -868,73 +884,76 @@ The BunkerWeb admin Web UI listens on `192.168.50.3:7000` and the [CrowdSec Web 
 
 ---
 
-## 🌐 Outbound HTTP/HTTPS proxy, Squid on the LAN Pi-hole VM
+## 🌐 Outbound HTTP/HTTPS proxy, Squid on dmz-gw
 
-> The Vaultwarden VM has **two outbound chokepoints**, both on the LAN Pi-hole VM:
-> - **HTTP/HTTPS** → Squid, `192.168.173.2:3128` (this section)
-> - **DNS** → Pi-hole, `192.168.173.2:53` ([next section](#-outbound-dns-via-the-lan-pi-hole--wazuh-visibility))
+> The Vaultwarden VM has **two outbound chokepoints**, both on the dmz-gw VM:
+> - **HTTP/HTTPS** → Squid, `192.168.55.2:3128` (this section)
+> - **DNS** → Pi-hole, `192.168.55.2:53` ([next section](#-outbound-dns-via-the-dmz-gw-pi-hole--wazuh-visibility))
 >
-> The Vault VM doesn't reach the public internet directly for either protocol. HTTP/HTTPS goes through Squid's domain allowlist; DNS goes through Pi-hole, which logs every query, ships the log to Wazuh, and forwards upstream over DoH to Cloudflare Family. Each chokepoint is configured independently.
+> The Vault VM doesn't reach the public internet directly for either protocol. HTTP/HTTPS goes through Squid's domain allowlist; DNS goes through Pi-hole, which logs every query, ships the log to Wazuh, and forwards upstream over DoH to Quad9. Each chokepoint is configured independently.
 >
 > One important nuance: when an app on the Vault VM uses the system's `http_proxy` env vars (apt, etc.), **Squid does the DNS lookup**, not the Vault VM. So those specific queries don't appear in Pi-hole's Vault-VM-scoped stream; Squid's allowlist is the gate for that path. The split between what each layer covers is documented in detail under [Which DNS queries Pi-hole actually sees from the Vault VM](#which-dns-queries-pi-hole-actually-sees-from-the-vault-vm).
 
-Previously, domain access was restricted using firewall rules with domain allowlisting, but this approach was not reliable. I replaced it with a **Squid proxy**. Until October 2026 that ran on its own Ubuntu `proxy-home` VM, next to a separate Ubuntu Pi-hole VM; the two were then merged into **one Debian 13 VM** that runs both Pi-hole and Squid (one VM less on the Proxmox host). The trade-off of the merge: both egress gates now live on one VM, so that VM's hardening and its Wazuh agent matter twice.
+Previously, domain access was restricted using firewall rules with domain allowlisting, but this approach was not reliable. I replaced it with a **Squid proxy**. Until October 2026 that ran on its own Ubuntu `proxy-home` VM, next to a separate Ubuntu Pi-hole VM; the two were then merged into **one Debian 13 VM** that runs both Pi-hole and Squid (one VM less on the Proxmox host). On 2026-11-28 both moved again, to the dedicated **dmz-gw** VM in its own VLAN, so the Vault VM no longer reaches the home LAN at all (see [`dmz-gw/README.md`](dmz-gw/README.md)). The trade-off is the same as with the merged VM: both egress gates live on one VM, so that VM's hardening and its Wazuh agent matter twice.
 
 ### **Proxy Architecture**
 
-* Squid runs on the LAN Pi-hole VM (Debian 13, plain `apt install squid` from the distro), on a **different VLAN** than the Vaultwarden VM
-* The Vaultwarden VM communicates through Squid (`192.168.173.2:3128`) for outbound traffic
-* Only the Vault VM may use it: `acl vault_vm src 192.168.50.3` sits in both allow lines, so any other LAN host gets a 403
-* The rules in `squid/squid.conf` go at the **very top** of the distro's default `/etc/squid/squid.conf` (above the `acl localnet` lines), so they decide before any default rule; the rest of the file stays stock
-* Domain allowlisting is managed via `squid/vault_domains_allow_proxy.txt` and enforced by `squid/squid.conf`
-* `squid/squid.conf` implements a **whitelist-only** approach: allows access to listed domains, blocks everything else
+* Squid runs on dmz-gw (Debian 13, plain `apt install squid` from the distro, hardened to run without root), in its **own VLAN**, not the Vaultwarden VM's
+* The Vaultwarden VM communicates through Squid (`192.168.55.2:3128`) for outbound traffic
+* Only the Vault VM may use it: `acl vault_vm src 192.168.50.3` sits in both allow lines, so any other host gets a 403 (and UFW and OPNsense only let the Vault VM reach port 3128 at all)
+* The rules in `dmz-gw/squid/squid.conf` go at the **very top** of the distro's default `/etc/squid/squid.conf` (above the `acl localnet` lines), so they decide before any default rule; the rest of the file stays stock
+* Domain allowlisting is managed via `dmz-gw/squid/vault_domains_allow_proxy.txt` and enforced by `dmz-gw/squid/squid.conf`
+* `dmz-gw/squid/squid.conf` implements a **whitelist-only** approach: allows access to listed domains, blocks everything else
 
-The allowlist covers Debian apt + container registries + Cloudflare + GitHub (for binary pinning) + BunkerWeb's blacklist feeds + DB-IP (country MMDB) + CrowdSec's hub & community blocklist + `icons.bitwarden.net` (Vaultwarden's icon redirect target) + Mailjet SMTP + Wazuh agent feeds. See `squid/vault_domains_allow_proxy.txt` for the canonical list with rationale per entry.
+The allowlist covers Debian apt + container registries + Cloudflare + GitHub (for binary pinning) + BunkerWeb's blacklist feeds + DB-IP (country MMDB) + CrowdSec's hub & community blocklist + `icons.bitwarden.net` (Vaultwarden's icon redirect target) + Mailjet SMTP + Wazuh agent feeds. See `dmz-gw/squid/vault_domains_allow_proxy.txt` for the canonical list with rationale per entry.
 
 ### **System-Wide Proxy Configuration**
 
-To route all outbound traffic through the Squid proxy, four configuration files must be created/edited on the VM. Each serves a specific purpose to ensure proxy variables are available in different contexts:
+To route all outbound traffic through the Squid proxy, five configuration files must be created/edited on the VM. Each serves a specific purpose to ensure proxy variables are available in different contexts:
 
 #### **1. `/etc/environment`**
+Repo copy as deployed: [`host-config/environment`](host-config/environment).
 Sets proxy variables for the entire system so all programs launched normally inherit them. Applies to both root and regular users, but **not** to systemd services.
 
 ```bash
-http_proxy="http://192.168.173.2:3128"
-https_proxy="http://192.168.173.2:3128"
-HTTP_PROXY="http://192.168.173.2:3128"
-HTTPS_PROXY="http://192.168.173.2:3128"
-NO_PROXY="localhost,127.0.0.1,0.0.0.0,::1,bunkerweb,crowdsec,vaultwarden,cloudflared"
-no_proxy="localhost,127.0.0.1,0.0.0.0,::1,bunkerweb,crowdsec,vaultwarden,cloudflared"
+http_proxy="http://192.168.55.2:3128"
+https_proxy="http://192.168.55.2:3128"
+HTTP_PROXY="http://192.168.55.2:3128"
+HTTPS_PROXY="http://192.168.55.2:3128"
+NO_PROXY="localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
+no_proxy="localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
 ```
 
 #### **2. `/etc/systemd/system.conf.d/proxy.conf`**
+Repo copy as deployed: [`host-config/systemd-proxy.conf`](host-config/systemd-proxy.conf).
 Systemd does not read `/etc/environment`, so this file forces all systemd services to inherit the proxy variables.
 
 ```ini
 [Manager]
-DefaultEnvironment="HTTP_PROXY=http://192.168.173.2:3128"
-DefaultEnvironment="http_proxy=http://192.168.173.2:3128"
+DefaultEnvironment="HTTP_PROXY=http://192.168.55.2:3128"
+DefaultEnvironment="http_proxy=http://192.168.55.2:3128"
 
-DefaultEnvironment="HTTPS_PROXY=http://192.168.173.2:3128"
-DefaultEnvironment="https_proxy=http://192.168.173.2:3128"
+DefaultEnvironment="HTTPS_PROXY=http://192.168.55.2:3128"
+DefaultEnvironment="https_proxy=http://192.168.55.2:3128"
 
-DefaultEnvironment="NO_PROXY=localhost,127.0.0.1,0.0.0.0,::1,bunkerweb,crowdsec,vaultwarden,cloudflared"
-DefaultEnvironment="no_proxy=localhost,127.0.0.1,0.0.0.0,::1,bunkerweb,crowdsec,vaultwarden,cloudflared"
+DefaultEnvironment="NO_PROXY=localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
+DefaultEnvironment="no_proxy=localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
 ```
 
 #### **3. `/etc/profile.d/proxy.sh`**
+Repo copy as deployed: [`host-config/profile-proxy.sh`](host-config/profile-proxy.sh).
 Loads the proxy variables for interactive shells (SSH sessions). Ensures proxy variables exist when a user opens a shell and runs commands manually.
 
 ```bash
 # System-wide proxy settings for interactive shells
 
-export http_proxy="http://192.168.173.2:3128"
-export https_proxy="http://192.168.173.2:3128"
+export http_proxy="http://192.168.55.2:3128"
+export https_proxy="http://192.168.55.2:3128"
 
 export HTTP_PROXY="$http_proxy"
 export HTTPS_PROXY="$https_proxy"
 
-export no_proxy="localhost,127.0.0.1,0.0.0.0,::1,bunkerweb,crowdsec,vaultwarden,cloudflared"
+export no_proxy="localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
 export NO_PROXY="$no_proxy"
 ```
 
@@ -942,13 +961,7 @@ export NO_PROXY="$no_proxy"
 
 When `main.sh` runs maintenance tasks, it uses `sudo -u poduser` to pull container images. This was failing with timeout errors because `sudo` strips environment variables by default, including the proxy configuration.
 
-**Solution**: Configure `sudo` to preserve proxy variables by editing the sudoers file:
-
-```bash
-visudo
-```
-
-Add this line:
+**Solution**: Configure `sudo` to preserve proxy variables with a drop-in, `/etc/sudoers.d/40-proxy-env` (repo copy: [`host-config/sudoers-proxy-env`](host-config/sudoers-proxy-env), mode 0440; it lived in `/etc/sudoers` itself until 2026-11-25). Never edit sudoers.d in place: write it to `/tmp`, check it with `sudo visudo -cf /tmp/40-proxy-env`, then `sudo install -m 0440 /tmp/40-proxy-env /etc/sudoers.d/40-proxy-env`. The line that matters:
 
 ```text
 Defaults env_keep += "HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy"
@@ -956,48 +969,60 @@ Defaults env_keep += "HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_
 
 This ensures Podman receives the proxy configuration even when invoked through `sudo`, allowing image pulls to work correctly through the Squid proxy.
 
+#### **5. apt: `/etc/apt/apt.conf.d/01proxy`**
+Repo copy as deployed: [`host-config/apt-proxy`](host-config/apt-proxy).
+apt's own proxy setting, so every apt run uses Squid whatever environment it starts in (cron, systemd units, `sudo` without `env_keep`):
+
+```text
+Acquire::http::Proxy "http://192.168.55.2:3128";
+Acquire::https::Proxy "http://192.168.55.2:3128";
+```
+
+**Containers keep the proxy they were created with.** Podman copies the proxy variables into each container when it is created (they end up in its `userdata/config.json`), so after changing the proxy address in these files a reboot is not enough: recreate the stack (`pcdown`, then `pcup`, as `poduser`). Check that none is left on the old address: `sudo grep -l '<old proxy ip>' /home/poduser/.local/share/containers/storage/overlay-containers/*/userdata/config.json` prints nothing.
+
 #### **Critical: `no_proxy` Configuration**
 
-Container service names (`bunkerweb`, `crowdsec`, `vaultwarden`, `cloudflared`) plus `0.0.0.0`, `localhost`, and the loopback addresses are all in the `no_proxy` list. This ensures:
+Container service names (`crowdsec`, `bunkerweb`, `vaultwarden`; add `cloudflared` when running the `cf-tunnel` flavor), the VM's own address and name (`192.168.50.3`, `vaultwarden-home`), plus `0.0.0.0`, `localhost`, and the loopback addresses are all in the `no_proxy` list. This ensures:
 
 * Container-to-container traffic stays inside Podman's network, never goes to Squid
 * CrowdSec's LAPI (binds to `0.0.0.0:8080`) is reached directly when its own clients (the bouncer plugin in BunkerWeb) talk to it, without `0.0.0.0` in `no_proxy`, those calls would be misdirected through Squid and DENIED
 * DNS for service names is resolved by Podman's aardvark-dns, not by an upstream resolver via Squid
+* Calls to the VM itself (its own IP or name, e.g. the BunkerWeb UI on `:7000`) stay local: before the own address was added, Wazuh caught a `CONNECT 192.168.50.3:7000` going to Squid (denied); added at the dmz-gw cutover
 
 Without these entries, container startup would fail with cryptic Squid `407` / `403` errors.
 
 ---
 
-## 🌐 Outbound DNS via the LAN Pi-hole + Wazuh visibility
+## 🌐 Outbound DNS via the dmz-gw Pi-hole + Wazuh visibility
 
-> Second outbound chokepoint. Different VM than Squid: the Vault VM's `/etc/resolv.conf` points at the homelab's existing **LAN Pi-hole** (`192.168.173.2`) instead of running a dedicated DoH gateway purely for the Vault VM. The DoH-encrypted upstream is inherited from Pi-hole's existing `adguard/dnsproxy` sidecar (Cloudflare Family), and full visibility comes from a small sidecar daemon on the Pi-hole VM that tails Pi-hole's FTL SQLite database and ships one structured event per Vault-VM DNS query into Wazuh.
+> Second outbound chokepoint, on the same dmz-gw VM as Squid: the Vault VM's DNS server (handed out by the VLAN-DMZ DHCP) is dmz-gw's own **Pi-hole** (`192.168.55.2`), which serves only the Vault VM. Its `adguard/dnsproxy` sidecar forwards over DoH to Quad9, and full visibility comes from a small sidecar daemon on dmz-gw that tails Pi-hole's FTL SQLite database and ships one structured event per Vault-VM DNS query into Wazuh.
 
-### Why Pi-hole instead of a dedicated dnsproxy
+### Why Pi-hole instead of a plain dnsproxy
 
 The earlier iteration ran `adguard/dnsproxy` directly on the `proxy-home` VM (the former Squid VM), with the Vault VM's `/etc/resolv.conf` pointing there. That worked, but had two costs: a second DoH stack to maintain just for one client, and DNS visibility limited to a `tail -f /srv/dnsproxy-logs/queries.log` on the proxy-home host (no SIEM integration at the time).
 
-Reusing the existing LAN Pi-hole drops the duplicate stack and bolts the visibility piece directly onto Wazuh: every Vault VM query becomes an alert in the dashboard, scoped to the Vault VM's source IP, with full per-query metadata (qtype, query, status, blocked-or-not, upstream).
+Moving the Vault VM onto the LAN Pi-hole (until 2026-11-28) dropped the duplicate stack and bolted the visibility piece directly onto Wazuh: every Vault VM query becomes an alert in the dashboard, scoped to the Vault VM's source IP, with full per-query metadata (qtype, query, status, blocked-or-not, upstream). dmz-gw keeps that design (same compose upstream, same allowlist file, same sidecar) but on a VM of its own, so the Vault VM's DNS no longer touches the LAN.
 
-The same encrypted-upstream story is preserved: Pi-hole forwards to Cloudflare Family DoH via its own dnsproxy sidecar, so plaintext UDP never leaves the LAN.
+The encrypted upstream is unchanged: Pi-hole forwards to Quad9 over DoH via its dnsproxy sidecar, so no plaintext DNS for the Vault VM leaves the house.
 
 ### Why the FTL SQLite DB instead of Pi-hole's text log
 
 Pi-hole's dnsmasq text log (`/var/log/pihole/pihole.log`) emits four-plus different syntactic patterns for "this query was blocked" depending on the source: `gravity blocked` (adlist), `exactly denied` (manual), `regex denied`, `blocked upstream with NULL address`, `reply X is blocked due to upstream response (answer)` followed by `<not set> X is 0.0.0.0`. Pi-hole versions reword these and add new flavors over time. Building a Wazuh decoder regex that catches every variant and stays correct across upgrades was whack-a-mole.
 
-The FTL SQLite DB at `/etc/pihole/pihole-FTL.db` (host bind mount: `/home/pi/pihole/data/etc-pihole/pihole-FTL.db`) has a normalized **status** integer column that knows authoritatively what happened, regardless of how the dnsmasq text log phrased it. The sidecar reads it directly and emits one merged JSON event per query, with the block source as a stable enum (`blocked-gravity`, `blocked-deny-exact`, `blocked-upstream-null`, `blocked-external-null-reply`, ...) plus a single boolean `blocked` field for dashboard filtering.
+The FTL SQLite DB at `/etc/pihole/pihole-FTL.db` (host bind mount on dmz-gw: `/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db`) has a normalized **status** integer column that knows authoritatively what happened, regardless of how the dnsmasq text log phrased it. The sidecar reads it directly and emits one merged JSON event per query, with the block source as a stable enum (`blocked-gravity`, `blocked-deny-exact`, `blocked-upstream-null`, `blocked-external-null-reply`, ...) plus a single boolean `blocked` field for dashboard filtering.
 
 ### Architecture
 
 ```
 [ Vaultwarden VM, 192.168.50.3 ]
-  /etc/resolv.conf -> 192.168.173.2
+  /etc/resolv.conf -> 192.168.55.2 (from the VLAN-DMZ DHCP)
             │
-            │  UDP/53 (DMZ -> LAN; OPNsense pass rule 2)
+            │  UDP/53 (VLAN-DMZ -> DMZGW; OPNsense pass rule 2)
             ▼
-[ LAN Pi-hole VM, 192.168.173.2 ]
-   ├─ pihole-FTL (dnsmasq)
-   │     └─ writes /etc/pihole/pihole-FTL.db (SQLite; bind-mounted on the host as /home/pi/pihole/data/etc-pihole/pihole-FTL.db)
-   ├─ adguard/dnsproxy (sidecar, DoH upstream to Cloudflare Family)
+[ dmz-gw VM, 192.168.55.2 ]
+   ├─ pihole-FTL (dnsmasq, rootless Podman as poduser)
+   │     └─ writes /etc/pihole/pihole-FTL.db (SQLite; on the host: /home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db)
+   ├─ adguard/dnsproxy (sidecar, DoH upstream to Quad9)
    ├─ pihole-ftl-tail.py (sidecar daemon, systemd-managed, polls FTL DB every 10s)
    │     filters to Vault VM client, emits JSON events
    │     -> /var/log/vault-dns/events.log
@@ -1009,28 +1034,28 @@ The FTL SQLite DB at `/etc/pihole/pihole-FTL.db` (host bind mount: `/home/pi/pih
    ├─ rule 100250 (level 0): every Vault DNS event, archived
    ├─ rule 100251 (level 3): resolved query (forwarded / cached / etc)
    ├─ rule 100252 (level 6): Pi-hole's allowlist policy denied (gravity / regex / exact / CNAME variants)
-   └─ rule 100253 (level 4): upstream returned non-answer (NULL / NXDOMAIN / NODATA, e.g. Cloudflare Family filtering or domain has no A record)
+   └─ rule 100253 (level 4): upstream returned non-answer (NULL / NXDOMAIN / NODATA, e.g. a domain Quad9 blocks as malicious, or one with no A record)
 ```
 
 ### What's where in this repo
 
-The Pi-hole stack itself lives in [`PiHole/`](../PiHole/) at the root of this repo. Everything Wazuh-related (the sidecar daemon + manager-side rules + agent localfile snippet) lives in [`wazuh-home/`](./wazuh-home/), see its README for the architecture diagram, file mapping (which snippet goes on which VM), apply order, verification steps, and migration notes if you're upgrading from the previous text-log pipeline.
+The dmz-gw Pi-hole stack lives in [`dmz-gw/`](dmz-gw/) (the LAN Pi-hole, which no longer serves the Vault VM, is in [`PiHole/`](../PiHole/) at the root of this repo). Everything Wazuh-related (the sidecar daemon + manager-side rules + agent localfile snippet) lives in [`wazuh-home/`](./wazuh-home/), see its README for the architecture diagram, file mapping (which snippet goes on which VM), apply order, verification steps, and migration notes if you're upgrading from the previous text-log pipeline.
 
 Quick summary of what's in `wazuh-home/`:
 
 | File | Where it goes | What it does |
 |------|---------------|--------------|
-| `wazuh-home/sidecar/pihole/pihole-ftl-tail.py` | Install at **Pi-hole VM** `/usr/local/sbin/pihole-ftl-tail.py` | Daemon: polls Pi-hole's FTL SQLite DB, emits one JSON event per Vault VM query |
-| `wazuh-home/sidecar/pihole/pihole-ftl-tail.service` | Install at **Pi-hole VM** `/etc/systemd/system/` | systemd unit (root, hardened, 10s polling tick) |
-| `wazuh-home/dns/pihole-agent.localfile.xml` | Append to `<ossec_config>` in **Pi-hole VM** `/var/ossec/etc/ossec.conf` | Tells the agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
+| `wazuh-home/sidecar/pihole/pihole-ftl-tail.py` | Install at **dmz-gw** `/usr/local/sbin/pihole-ftl-tail.py` | Daemon: polls Pi-hole's FTL SQLite DB, emits one JSON event per Vault VM query |
+| `wazuh-home/sidecar/pihole/pihole-ftl-tail.service` | Install at **dmz-gw** `/etc/systemd/system/` | systemd unit (root, hardened, 10s polling tick) |
+| `wazuh-home/dns/pihole-agent.localfile.xml` (dmz-gw's copy: `dmz-gw/agent-localfile.xml`) | Append to `<ossec_config>` in **dmz-gw** `/var/ossec/etc/ossec.conf` | Tells the agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
 | `wazuh-home/manager/manager-global.snippet.xml` | One line inside `<global>` in **wazuh-home** `/var/ossec/etc/ossec.conf` | Enables `logall_json` so level-0 events land in `archives.json` (paired with `archives.enabled: true` in `/etc/filebeat/filebeat.yml` to also expose them as the `wazuh-archives-4.x-*` index in the dashboard) |
 | `wazuh-home/dns/manager-rules.xml` | Append inside **wazuh-home** `/var/ossec/etc/rules/local_rules.xml` | Four-rule chain: 100250 (archive base) + 100251 (resolved) + 100252 (Pi-hole policy block) + 100253 (upstream no-answer) |
 
 ### Which DNS queries Pi-hole actually sees from the Vault VM
 
-The diagram above shows `/etc/resolv.conf -> 192.168.173.2`, but that's only half the story. The Vault VM uses **explicit proxy mode** for HTTP/HTTPS via Squid, which means a lot of name resolution doesn't happen on the Vault VM at all.
+The diagram above shows `/etc/resolv.conf -> 192.168.55.2`, but that's only half the story. The Vault VM uses **explicit proxy mode** for HTTP/HTTPS via Squid, which means a lot of name resolution doesn't happen on the Vault VM at all.
 
-When something on the Vault VM uses the system's `http_proxy` / `https_proxy` env vars (apt, BunkerWeb's blacklist downloads, CrowdSec hub fetches, Vaultwarden's icon redirects, etc.), the actual DNS lookup is done by **Squid on the Pi-hole VM**, not by the Vault VM:
+When something on the Vault VM uses the system's `http_proxy` / `https_proxy` env vars (apt, BunkerWeb's blacklist downloads, CrowdSec hub fetches, Vaultwarden's icon redirects, etc.), the actual DNS lookup is done by **Squid on dmz-gw**, not by the Vault VM:
 
 1. The app sends `CONNECT example.com:443 HTTP/1.1` (or `GET http://example.com/...` for plain HTTP) to Squid.
 2. Squid receives the request, calls its own resolver to turn `example.com` into an IP, checks `example.com` against `vault_domains_allow_proxy.txt`, and either proxies the connection or returns 403.
@@ -1042,11 +1067,11 @@ So Pi-hole's strict allowlist for the Vault VM doesn't cover everything. It cove
 
 | Egress path | DNS gate | Connection gate |
 |---|---|---|
-| HTTP/HTTPS via `http_proxy` (apt, app SDKs, etc.) | the Pi-hole VM's own resolver (`1.1.1.3`), NOT Pi-hole-filtered | **Squid** allowlist |
-| Direct UDP/QUIC (e.g. `cloudflared` to Cloudflare edge, `cf-tunnel` reference flavor only; not used today) | **Pi-hole** (Vault-VM group) | OPNsense rule 5 (UDP/7844 to Cloudflare IPs only) |
-| Direct TCP outside Squid (e.g. SMTP to Mailjet `:587`) | **Pi-hole** (Vault-VM group) | OPNsense (specific allows; default-deny otherwise) |
-| DNS itself (potential exfiltration channel) | **Pi-hole** (Vault-VM group) | n/a |
-| Reverse DNS (`*.in-addr.arpa`, `*.ip6.arpa`) | **Pi-hole** (Vault-VM group) | n/a |
+| HTTP/HTTPS via `http_proxy` (apt, app SDKs, etc.) | dmz-gw's own resolvers (Quad9, `1.1.1.3`), NOT Pi-hole-filtered | **Squid** allowlist |
+| Direct UDP/QUIC (e.g. `cloudflared` to Cloudflare edge, `cf-tunnel` reference flavor only; not used today) | **Pi-hole** (Vault allowlist) | OPNsense rule 5 (UDP/7844 to Cloudflare IPs only) |
+| Direct TCP outside Squid (e.g. SMTP to Mailjet `:587`) | **Pi-hole** (Vault allowlist) | OPNsense (specific allows; default-deny otherwise) |
+| DNS itself (potential exfiltration channel) | **Pi-hole** (Vault allowlist) | n/a |
+| Reverse DNS (`*.in-addr.arpa`, `*.ip6.arpa`) | **Pi-hole** (Vault allowlist) | n/a |
 
 Each row has at least one chokepoint enforcing the allowlist. No single layer is solely responsible for any path.
 
@@ -1058,43 +1083,42 @@ A malicious process on the Vault VM trying to phone home:
 
 #### Squid's own DNS, deliberately not strict
 
-Squid doesn't resolve through Pi-hole at all. It uses the VM's own resolver, `/etc/resolv.conf` pinned to `1.1.1.3` (dhcpcd's `nohook resolv.conf` keeps DHCP from rewriting it), so the host and Squid keep resolving even while the Pi-hole container is down or restarting. Those lookups aren't subject to the Vault-VM strict allowlist, and that's intentional: Squid only resolves domains it's about to proxy traffic to, and its allowlist gates that traffic. Squid is essentially a "resolve + connect on behalf of the Vault VM" service whose actual policy gate is the allowlist. If the Pi-hole VM itself is compromised the entire egress story falls apart, but that's a higher-trust component protected by its own Wazuh agent and host hardening, not by adding more DNS-layer rules.
+Squid doesn't resolve through Pi-hole at all. It uses dmz-gw's own resolvers, Quad9 (`9.9.9.9`) and Cloudflare (`1.1.1.3`) from the DMZGW VLAN's DHCP, so the host and Squid keep resolving even while the Pi-hole container is down or restarting (and at boot, before it starts). Those lookups aren't subject to the Vault-VM strict allowlist, and that's intentional: Squid only resolves domains it's about to proxy traffic to, and its allowlist gates that traffic. Squid is essentially a "resolve + connect on behalf of the Vault VM" service whose actual policy gate is the allowlist. If dmz-gw itself is compromised the entire egress story falls apart, but that's a higher-trust component protected by its own Wazuh agent and host hardening, not by adding more DNS-layer rules.
 
-### Pi-hole groups + DNS-layer allowlist for the Vault VM
+### DNS-layer allowlist for the Vault VM (Pi-hole Default group)
 
-**Pi-hole acts as a strict allowlist enforcer for the Vault VM**, on top of also being the visibility layer. The Vault VM can resolve only domains explicitly allowlisted; every other lookup is denied at the DNS layer (returns `0.0.0.0`) and surfaces as a Wazuh alert. Other LAN clients are unaffected, this configuration carves out an isolated zone for the Vault VM only.
+**Pi-hole acts as a strict allowlist enforcer for the Vault VM**, on top of also being the visibility layer. The Vault VM can resolve only domains explicitly allowlisted; every other lookup is denied at the DNS layer (returns `0.0.0.0`) and surfaces as a Wazuh alert. The Vault VM is this Pi-hole's only client (UFW and OPNsense let nothing else reach dmz-gw's port 53), so the policy sits on Pi-hole's **Default group**; on the LAN Pi-hole it needed a separate `vaultwarden-vm` group so the LAN clients stayed unaffected.
 
-This is **defense-in-depth on top of Squid**. Squid (`squid/squid.conf` + `vault_domains_allow_proxy.txt`) is the actual content gate for HTTP/HTTPS egress. The Pi-hole DNS allowlist gives a second enforcement layer, plus catches DNS-only reconnaissance (a compromised host resolving names to enumerate services without ever opening a connection). Both lists must stay in sync; see [`vault_domains_allow_dns.txt`](./vault_domains_allow_dns.txt) for the Pi-hole-format mirror of the Squid allowlist, and `ideas.md` for the planned single-source-of-truth automation.
+This is **defense-in-depth on top of Squid**. Squid (`dmz-gw/squid/squid.conf` + `vault_domains_allow_proxy.txt`) is the actual content gate for HTTP/HTTPS egress. The Pi-hole DNS allowlist gives a second enforcement layer, plus catches DNS-only reconnaissance (a compromised host resolving names to enumerate services without ever opening a connection). Both lists must stay in sync; see [`vault_domains_allow_dns.txt`](./vault_domains_allow_dns.txt) for the Pi-hole-format mirror of the Squid allowlist, and `ideas.md` for the planned single-source-of-truth automation.
 
 `vault_domains_allow_dns.txt` is split into two sections: a **bulk** section of bare-domain exact-match entries (consumed by Pi-hole's "Add allowlist" URL feature) and an **apex** section listing regex entries for apex+subdomain matches that have to be added by hand. The apex section is necessary because Pi-hole 6's allowlist URL parser doesn't accept ABP syntax (`||apex^`), even though the same parser does accept it for blocklist URLs.
 
-How to wire it in Pi-hole's web UI:
+How to wire it in dmz-gw's Pi-hole web UI (everything on the **Default** group):
 
-1. **Group Management → Groups**: create a `vaultwarden-vm` group.
-2. **Group Management → Clients**: add the Vault VM's IP and assign it to that group, with **only** that group ticked (untick `Default`). Otherwise the Default group's adlists also apply and you'll see surprise blocks.
-3. **Group Management → Adlists**: leave the `vaultwarden-vm` group with **no adlists ticked**. The Squid allowlist + this allowlist replace adlist filtering for this client.
-4. **Lists → Add allowlist** (green button): paste the **raw GitHub URL** of the file as the address, scope to `vaultwarden-vm` group only:
+1. **Lists**: remove the default adlist. The Squid allowlist + this allowlist replace adlist filtering for this client.
+2. **Lists → Add allowlist** (green button): paste the **raw GitHub URL** of the file as the address, Default group:
    ```
    https://raw.githubusercontent.com/DiogoF-Hub/Homelab/main/Vaultwarden/vault_domains_allow_dns.txt
    ```
-   Then **Tools → Update Gravity** to fetch and apply. Pi-hole parses the bare-domain lines as exact-match allows. Lines starting with `#` are comments and ignored; the regex lines in the "APEX (manual regex)" section at the bottom of the file are also `#`-prefixed so gravity skips them.
-5. **Domain Management → Domains**: for each line in the **APEX section** at the bottom of `vault_domains_allow_dns.txt`, add an Allow Regex entry, scoped to `vaultwarden-vm` group only. There are 8 of them at time of writing (Let's Encrypt OCSP, Cloudflare R2, BunkerWeb apex, etc.), one-time setup.
-6. **Domain Management → Domains**: add **one** Deny Regex entry, value `.*`, scoped to `vaultwarden-vm` group only. This is the default-deny that catches everything not allowed by steps 4 + 5. Pi-hole evaluates Allow before Deny, so `.*` only applies to lookups that didn't match.
+   Pi-hole parses the bare-domain lines as exact-match allows. Lines starting with `#` are comments and ignored; the regex lines in the "APEX (manual regex)" section at the bottom of the file are also `#`-prefixed so gravity skips them.
+3. **Domains**: for each line in the **APEX section** at the bottom of `vault_domains_allow_dns.txt`, add an Allow Regex entry, Default group, **except** `cloudfront.net` and `r2.cloudflarestorage.com` (only Squid needs those, see [`dmz-gw/README.md`](dmz-gw/README.md)). One-time setup.
+4. **Domains**: add **one** Deny Regex entry, value `.*`, Default group. This is the default-deny that catches everything not allowed by steps 2 + 3. Pi-hole evaluates Allow before Deny, so `.*` only applies to lookups that didn't match.
+5. **Tools → Update Gravity** to fetch and apply.
 
-Net effect: full resolution for allowlisted domains via Pi-hole's DoH upstream; every other domain returns `0.0.0.0` at DNS time. Each blocked attempt becomes a level-6 Wazuh alert (rule 100252, `status=blocked-regex`) so misconfigurations and unknown unknowns are immediately visible. Upstream-driven non-answers (Cloudflare Family filtering, domains with no A record, etc.) fire rule 100253 at level 4 instead, visible but distinct from "your allowlist policy hit."
+Net effect: full resolution for allowlisted domains via Pi-hole's DoH upstream; every other domain returns `0.0.0.0` at DNS time. Each blocked attempt becomes a level-6 Wazuh alert (rule 100252, `status=blocked-regex`) so misconfigurations and unknown unknowns are immediately visible. Upstream-driven non-answers (a domain Quad9 blocks as malicious, domains with no A record, etc.) fire rule 100253 at level 4 instead, visible but distinct from "your allowlist policy hit."
 
 #### Updating the allowlist later
 
-- **Bulk section (step 4)**: edit the file in the repo, push, then **Tools → Update Gravity** in Pi-hole (or wait for the next scheduled gravity run, default daily). Pi-hole re-fetches the URL and reconciles the gravity DB; entries are added or removed to match the updated file. No need to re-add the list or restart anything.
-- **Apex section (step 5)**: add or remove via the UI by hand. Mirror the change in the file's APEX section so the source of truth stays in the repo. The apex section being commented out means it doesn't break gravity but stays diff-able.
-- **Squid mirror**: when you add a new outbound destination, also mirror in `squid/vault_domains_allow_proxy.txt` and redeploy Squid.
+- **Bulk section (step 2)**: edit the file in the repo, push, then **Tools → Update Gravity** in Pi-hole (or wait for the next scheduled gravity run, default daily). Pi-hole re-fetches the URL and reconciles the gravity DB; entries are added or removed to match the updated file. No need to re-add the list or restart anything.
+- **Apex section (step 3)**: add or remove via the UI by hand. Mirror the change in the file's APEX section so the source of truth stays in the repo. The apex section being commented out means it doesn't break gravity but stays diff-able.
+- **Squid mirror**: when you add a new outbound destination, also mirror in `dmz-gw/squid/vault_domains_allow_proxy.txt` and redeploy Squid.
 
 #### Bootstrap / refinement workflow
 
 After deploying the allowlist + deny, expect a flurry of `100252` alerts during the first few days as edge cases (rDNS / `*.in-addr.arpa`, search-list expansions, glibc opportunistic lookups, missed apex domains) hit the deny. Each one is either:
 
-- **Legit Vault VM activity that's missing from the allowlist**: add the domain to both `squid/vault_domains_allow_proxy.txt` and `vault_domains_allow_dns.txt`, push, redeploy Squid, run Update Gravity in Pi-hole.
-- **DNS noise** (rDNS, search-list, etc.): for PTR queries on `*.in-addr.arpa` you'd need a wildcard match Pi-hole's gravity-format can't quite express, so add it as a manual Allow Regex like `(^|\.)in-addr\.arpa$` scoped to the `vaultwarden-vm` group, OR accept the failure (most apps degrade gracefully when rDNS fails).
+- **Legit Vault VM activity that's missing from the allowlist**: add the domain to both `dmz-gw/squid/vault_domains_allow_proxy.txt` and `vault_domains_allow_dns.txt`, push, redeploy Squid, run Update Gravity in Pi-hole.
+- **DNS noise** (rDNS, search-list, etc.): for PTR queries on `*.in-addr.arpa` you'd need a wildcard match Pi-hole's gravity-format can't quite express, so add it as a manual Allow Regex like `(^|\.)in-addr\.arpa$` on the Default group, OR accept the failure (most apps degrade gracefully when rDNS fails).
 - **Genuinely unexpected**: that's the alert earning its keep.
 
 The noise floor settles to "real signal only" within a week or two.
@@ -1102,10 +1126,10 @@ The noise floor settles to "real signal only" within a week or two.
 ### Operations cheat sheet
 
 ```bash
-# === On the Pi-hole VM ===
+# === On dmz-gw ===
 
 # Confirm the FTL DB is reachable on the host
-sudo sqlite3 -readonly /home/pi/pihole/data/etc-pihole/pihole-FTL.db \
+sudo sqlite3 -readonly /home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db \
   "SELECT count(*) FROM queries WHERE timestamp > strftime('%s','now','-1 hour')"
 
 # Sidecar status + recent events
@@ -1129,13 +1153,13 @@ sudo /var/ossec/bin/wazuh-analysisd -t
 
 ### Unexpected-domain alerting
 
-Already covered without extra code: the Vault VM resolves through a Pi-hole `vaultwarden-vm` group with a `.*` deny-regex plus an allowlist, so any lookup that isn't on the allowlist comes back `status=blocked-regex`, fires rule 100252 and pings #dns. That replaces the allowlist-anomaly sidecar idea sketched in [ideas.md](ideas.md) #7 Phase C.
+Already covered without extra code: the Vault VM resolves through dmz-gw's Pi-hole, whose Default group has a `.*` deny-regex plus an allowlist, so any lookup that isn't on the allowlist comes back `status=blocked-regex`, fires rule 100252 and pings #dns. That replaces the allowlist-anomaly sidecar idea sketched in [ideas.md](ideas.md) #7 Phase C.
 
 ---
 
 ## 📋 Log Pipeline
 
-A map of every log this stack writes, what each one captures, and what consumes it. Two VMs, two perspectives.
+A map of every log this stack writes, what each one captures, and what consumes it. Two VMs, two perspectives: the Vault VM itself and dmz-gw, its egress gateway.
 
 ### Vaultwarden VM
 
@@ -1153,45 +1177,50 @@ A map of every log this stack writes, what each one captures, and what consumes 
 | `/srv/logs/{main,backup,docker,system}/*.log` | Maintenance script logs, one file per phase per day. `main-YYYY-MM-DD.log` (orchestrator), `vault-backup-YYYY-MM-DD.log`, `update-YYYY-MM-DD.log` (docker), `system-autoupdate-YYYY-MM-DD.log`. 30-day retention enforced by `find -mtime +30 -delete` at the end of each phase script (NOT logrotate). | Operator, TrueNAS (pulled nightly via `truenas-script.sh`) | , (human-readable; the machine-readable summary is the JSONL row below) |
 | `/srv/logs/status/vault-maint-status.jsonl` | Machine-readable maintenance status: one JSON line per phase (`emit_status` in `lib.sh`) plus a final `phase=run` rollup (`emit_run_summary` in `main.sh`), with `event_type=vault_maint`, `status`, the derived `vw_sev`, and detail (backup bundle size, images updated, apt package names, etc.). Single file; rotated host-side by logrotate (copytruncate). | Wazuh agent (tails as `log_format=json` via a single-file localfile; manager rules 100500-100502; the `phase=run` line → #maintenance Discord, green OK or @ on degraded/fail / updated images) | n/a |
 
-### LAN Pi-hole VM
+### dmz-gw VM
 
 | Log file | What it captures | Currently consumed by | Future consumers |
 |----------|------------------|------------------------|------------------|
-| `/etc/pihole/pihole-FTL.db` (host bind: `/home/pi/pihole/data/etc-pihole/pihole-FTL.db`) | Pi-hole FTL's SQLite database: one row per resolved query in the `queries` view, with normalized columns for timestamp / qtype / status / domain / client / forward. Authoritative source of "what happened to this query." | Sidecar daemon `pihole-ftl-tail.py` (polls every 10s, filters to Vault VM, emits one JSON line per query to `/var/log/vault-dns/events.log`). See [`wazuh-home/`](./wazuh-home/) | Allowlist-anomaly extension to the sidecar (planned, see [ideas.md](ideas.md) #7) |
+| `/etc/pihole/pihole-FTL.db` (host bind: `/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db`) | Pi-hole FTL's SQLite database: one row per resolved query in the `queries` view, with normalized columns for timestamp / qtype / status / domain / client / forward. Authoritative source of "what happened to this query." | Sidecar daemon `pihole-ftl-tail.py` (polls every 10s, filters to Vault VM, emits one JSON line per query to `/var/log/vault-dns/events.log`). See [`wazuh-home/`](./wazuh-home/) | Allowlist-anomaly extension to the sidecar (planned, see [ideas.md](ideas.md) #7) |
 | `/var/log/vault-dns/events.log` | Sidecar output: one JSON line per Vault VM DNS query with `srcip / qtype / query / status / status_code / blocked / forward`. | Wazuh agent (tails the file as `log_format=json`; manager auto-decodes with built-in JSON decoder; rules 100250 / 100251 / 100252 / 100253 in [`wazuh-home/dns/manager-rules.xml`](./wazuh-home/dns/manager-rules.xml) fire per event) | n/a |
+| `/var/log/squid/access.log` | Every request the Vault VM sends to Squid, allowed or denied. | Wazuh agent (localfile added by the agent installer; built-in squid decoder; denials → #squid, allowed requests → rule 100800) | n/a |
 
 ### Wazuh agent (current state)
 
-Wazuh agents are installed and enrolled on the home VMs in this stack, with very different scopes per VM; OPNsense has no agent and sends syslog instead:
+Every Linux host in the homelab runs a Wazuh agent (all on the same version, all held, see below); OPNsense has no agent and sends syslog instead. The ones that matter for this stack:
 
-| VM | Agent state | What's actually shipping |
+| Host | Agent state | What's actually shipping |
 |----|-------------|--------------------------|
 | Vaultwarden VM | Installed, enrolled, **custom localfiles + sidecar** | `modsec-tail.py` sidecar (dedicated `modsectail` user) flattens BunkerWeb's `modsec_audit.log` (plus the `[ACCESS] denied` lines of `error.log`) to `/var/log/modsec-events/events.log`; agent ships it; manager rules 100300-100305 tier by CRS anomaly score (`band=high` → #modsec Discord). Plus the nightly `main.sh` JSON status log (`/srv/logs/status/*.jsonl`, single-file localfile) → manager rules 100500-100502 → #maintenance Discord. Still stock for `vw-logs/` / `bw-logs/` and FIM (see [ideas.md](ideas.md) #7). |
-| LAN Pi-hole VM (agent `pihole-home`) | Installed, enrolled, **custom localfile + sidecar daemon + installer-auto-discovered localfile** | DNS: `pihole-ftl-tail.py` daemon polls Pi-hole's FTL SQLite DB and emits structured JSON events to `/var/log/vault-dns/events.log`; agent ships those; manager rules 100250-100253 produce per-query alerts (resolved L3, Pi-hole-policy block L6, upstream no-answer L4) using the built-in JSON decoder. Config in [`wazuh-home/`](./wazuh-home/). Squid: the agent installer auto-detected Squid (installed first) and added the `/var/log/squid/access.log` localfile itself; Wazuh's built-in squid decoder handles it, `action=TCP_DENIED` → #squid Discord. |
-| All three home VMs (vault, manager, Pi-hole; not the VPS) | fail2ban localfile | Each tails `/var/log/fail2ban.log`; manager `fail2ban-file` decoder + rule 100401 fire on an sshd-jail ban (→ #fail2ban Discord). The edge VPS runs fail2ban but has no Wazuh agent, so its bans aren't shipped. |
+| dmz-gw (agent `dmzgw-home`) | Installed, enrolled, **custom localfiles + sidecar daemon + installer-auto-discovered localfile** | DNS: `pihole-ftl-tail.py` daemon polls Pi-hole's FTL SQLite DB and emits structured JSON events to `/var/log/vault-dns/events.log`; agent ships those ([`dmz-gw/agent-localfile.xml`](dmz-gw/agent-localfile.xml)); manager rules 100250-100253 produce per-query alerts (resolved L3, Pi-hole-policy block L6, upstream no-answer L4) using the built-in JSON decoder. Squid: the agent installer auto-detected Squid (installed first) and added the `/var/log/squid/access.log` localfile itself; Wazuh's built-in squid decoder handles it, `action=TCP_DENIED` → #squid Discord. Plus its nightly status line ([`dmz-gw/host-maint.localfile.xml`](dmz-gw/host-maint.localfile.xml)) → #maintenance of the dmz-gw category. |
+| LAN Pi-hole VM (agent `pihole-home`), `nids-home`, the Proxmox host (`pve-home`), the edge VPS (`vault-deb13-fsn1`), and `wazuh-home` itself (the manager reads its own file) | Installed, enrolled | Each host's nightly status line (`/var/log/maint-status.jsonl`) → rules 100510-100512 → #maintenance of its Discord category. `nids-home` also ships Suricata's `eve.json` ([`../nids/agent-localfile.xml`](../nids/agent-localfile.xml)). The LAN Pi-hole no longer carries anything of the Vault VM's since the dmz-gw cutover. |
+| Every host (Vault VM, dmz-gw, LAN Pi-hole VM, `wazuh-home`, `nids-home`, the Proxmox host, the edge VPS) | fail2ban localfile ([`wazuh-home/fail2ban/fail2ban-agent.localfile.xml`](wazuh-home/fail2ban/fail2ban-agent.localfile.xml)) | Each runs an sshd jail on its real SSH port and tails `/var/log/fail2ban.log`; manager `fail2ban-file` decoder + rule 100401 fire on a ban (→ #fail2ban Discord, the Agent field says which host). |
 | OPNsense (no agent) | Syslog to `wazuh-home` | `filterlog` over UDP 514 to rsyslog on `wazuh-home`, which keeps only the lines with the Vault VM as source or destination (`/var/log/opnsense/vault-filter.log`) and drops the rest; the manager tails that file, built-in pf decoder + rule 87701, rules 100700-100701 (→ #firewall Discord). Config in [`wazuh-home/opnsense/`](./wazuh-home/opnsense/). |
 
-The Wazuh apt repo (`packages.wazuh.com`) is configured on each VM, but **`wazuh-agent` is held** (`apt-mark hold wazuh-agent`; on `wazuh-home` the same goes for `wazuh-manager`, `wazuh-indexer`, `wazuh-dashboard` and `filebeat`), so the nightly updates never install a new agent by themselves. Two reasons: an agent must never be newer than the manager (the manager rejects it), and an unattended agent upgrade once stalled on a config-file prompt and took every agent down at once. Instead, the Vault VM's nightly `system-update.sh` compares the installed and available versions and the #maintenance report shows **"wazuh-agent → x.y.z"** when a new one is out. All agents run the same version from the same repo, so that one notice covers every VM. `packages.wazuh.com` stays on the Vault VM's Squid allowlist (`squid/vault_domains_allow_proxy.txt`) so the check (and the manual upgrade) works.
+The Wazuh apt repo (`packages.wazuh.com`) is configured on each VM, but **`wazuh-agent` is held** (`apt-mark hold wazuh-agent`; on `wazuh-home` the same goes for `wazuh-manager`, `wazuh-indexer`, `wazuh-dashboard` and `filebeat`), so the nightly updates never install a new agent by themselves. A remote (WPK) agent upgrade from the manager installs the package with `dpkg` and drops that hold, so every host's nightly script sets it again before `apt-get update` (and logs it). Two reasons: an agent must never be newer than the manager (the manager rejects it), and an unattended agent upgrade once stalled on a config-file prompt and took every agent down at once. Instead, the nightly scripts compare the installed and available versions and each #maintenance report shows **"wazuh-agent → x.y.z"** when a new one is out. All agents run the same version from the same repo, so the Vault VM's notice alone already covers every VM. `packages.wazuh.com` stays on the Vault VM's Squid allowlist (`dmz-gw/squid/vault_domains_allow_proxy.txt`) so the check (and the manual upgrade) works.
 
-**Upgrading Wazuh** when the notice shows up: follow [`wazuh-home/UPGRADE.md`](wazuh-home/UPGRADE.md). In short: Proxmox snapshot of `wazuh-home`, one `apt-get install --allow-change-held-packages` of its four packages (then check the indexer heap is still 3g), then the same for `wazuh-agent` on each agent VM. The holds stay in place after each install.
+**Upgrading Wazuh** when the notice shows up: follow [`wazuh-home/UPGRADE.md`](wazuh-home/UPGRADE.md). In short: Proxmox snapshot of `wazuh-home`, one `apt-get install --allow-change-held-packages` of its four packages (then check the indexer heap is still 3g), then the agents, remotely from the manager (`upgrade-wazuh.sh` does both in one run). The next nightly run of each host sets the agent hold again.
 
 ### Discord notifications
 
-One `custom-discord` integrator on the manager posts every notification, one Discord channel per source, grouped by category (General, Vaultwarden, Pi-Hole, Wazuh, VPS). How the whole chain works, in plain words: [main README § Monitoring and Discord alerts](../README.md#-monitoring-and-discord-alerts). The webhook URLs and the @ mention live in `/var/ossec/integrations/discord-webhooks.json` on the manager (`0640 root:wazuh`, not in the repo; the script only carries placeholders), so re-installing the script never resets them. Decoders, rules, the integrator and the `<integration>` blocks are all in [`wazuh-home/`](./wazuh-home/).
+One `custom-discord` integrator on the manager posts every notification, one Discord channel per source, grouped by category (General, Vaultwarden, dmz-gw, Pi-Hole, Wazuh, VPS, PVE, NIDS). How the whole chain works, in plain words: [main README § Monitoring and Discord alerts](../README.md#-monitoring-and-discord-alerts). The webhook URLs and the @ mention live in `/var/ossec/integrations/discord-webhooks.json` on the manager (`0640 root:wazuh`, not in the repo; the script only carries placeholders), so re-installing the script never resets them. Decoders, rules, the integrator and the `<integration>` blocks are all in [`wazuh-home/`](./wazuh-home/).
 
 | Channel | You get a message when | @ mention | Source → rules |
 |---------|------------------------|-----------|----------------|
 | Vaultwarden → #modsecurity-blocks | BunkerWeb's WAF sees a **new** attack: any modsec event, at any score, that's not in `known-attacks.json` yet. Once per attack (same rules muted 6 h); add it to the table and it goes quiet. Known ones (React2Shell, ...) stay in Wazuh only | yes | Vault VM `modsec-tail` sidecar → 100303 |
 | Vaultwarden → #modsecurity-blocks | ModSecurity blocked an official **Bitwarden client** (a likely false positive: someone's save / sync / login just failed). Once an hour per source + request | yes | Vault VM `modsec-tail` sidecar → 100305 |
 | Vaultwarden → #modsecurity-blocks | A **response** looked like a leak (SQL error, stack trace, ...; CRS outbound score, rule 959100) and was blocked: a real leak, or a false positive breaking a client | yes | Vault VM `modsec-tail` sidecar → 100304 |
-| Vaultwarden → #dns-block | the Vault VM tries to resolve a domain that isn't on its Pi-hole allowlist (`blocked-regex`) | yes | Pi-hole FTL sidecar → 100252 |
-| Vaultwarden → #squid-block | Squid refuses an outbound request from the Vault VM (`TCP_DENIED`, domain not allowlisted) | yes | Pi-hole VM `access.log` → built-in squid rules |
+| Vaultwarden → #dns-block | the Vault VM tries to resolve a domain that isn't on its Pi-hole allowlist (`blocked-regex`) | yes | dmz-gw's Pi-hole FTL sidecar → 100252 |
+| Vaultwarden → #squid-block | Squid refuses an outbound request from the Vault VM (`TCP_DENIED`, domain not allowlisted) | yes | dmz-gw's Squid `access.log` → built-in squid rules |
 | Vaultwarden → #firewall | OPNsense blocks traffic from or to the Vault VM (new connection attempts only, once per source → destination:port per 3 min; broadcast / multicast and leftover packets of already-closed connections skipped) | yes | OPNsense syslog → 100700 (from the VM) / 100701 (to the VM) |
-| Vaultwarden → #fail2ban | fail2ban bans an IP for SSH brute force on a home VM | yes | every agent's `fail2ban.log` → 100401 |
+| General → #fail2ban | fail2ban bans an IP for SSH brute force on any host (the edge VPS and the Proxmox host included); the Agent field says which | yes | every agent's `fail2ban.log` → 100401 |
 | Vaultwarden → #maintenance | every night, the Vault VM maintenance summary: 🟢 OK, 🔵 OK with updated images (old → new version + release notes), 🟠 degraded, 🔴 failed; also lists APT upgrades and a newer held `wazuh-agent` | only on degraded / failed or updated images | Vault VM `main.sh` status log → 100501 / 100502 |
 | Pi-Hole → #maintenance | every night, the Pi-hole VM's update run: gravity, Docker images (🔵 when one was updated, each with a link to its release notes), apt, reboot or containers restarted, and any held package with an update (`wazuh-agent`) | only on degraded / failed or updated images | Pi-hole VM `main.sh` → 100511 / 100512 |
 | Wazuh → #maintenance | every night, wazuh-home's update run: apt, reboot, and **a newer Wazuh version** for the held manager / indexer / dashboard / filebeat (the cue for `UPGRADE.md`) | only on degraded / failed | wazuh-home `main.sh` → 100511 / 100512 |
-| VPS → #maintenance | every night, the edge VPS's update run: apt, reboot. **Starts once the VPS has a Wazuh agent**; the script already writes the line. | only on degraded / failed | VPS `main.sh` → 100511 / 100512 |
+| VPS → #maintenance | every night, the edge VPS's update run: apt, reboot | only on degraded / failed | VPS `main.sh` → 100511 / 100512 |
+| dmz-gw → #maintenance | every night, dmz-gw's update run: gravity, Podman images (🔵 when one was updated), apt, the Squid checks, reboot or containers restarted | only on degraded / failed or updated images | dmz-gw `main.sh` → 100511 / 100512 |
+| NIDS → #maintenance | every night, the Suricata sensor's update run: apt, reboot | only on degraded / failed | nids-home `main.sh` → 100511 / 100512 |
+| PVE → #maintenance | every night, the Proxmox host's **check** (no upgrade): which packages wait for a manual upgrade in the GUI, and whether a new kernel needs a reboot | only on degraded / failed | Proxmox `main.sh` → 100511 / 100512 |
 | General → #config-files | an upgrade kept a locally edited config file and saved the new default as `.dpkg-dist` (any VM) | yes | every agent's `dpkg.log` → 100601 |
 | General → #agents | a Wazuh agent has had no contact with the manager for 15 min (VM down or hung, agent stopped, network cut). The clean stop/start of a normal reboot isn't posted. | yes | built-in rule 504 |
 
@@ -1213,20 +1242,22 @@ Also still ahead, tracked in [ideas.md](ideas.md) #7: shipping the Vault VM's ow
 
 - **CrowdSec**, tails `vaultwarden.log` + `access.log` + `error.log` + `modsec_audit.log` in real time, parses them, applies bouncer decisions back at BunkerWeb. The parser/scenario/whitelist files in `crowdsec/` are the contract between log format and detection rules.
 - **TrueNAS**, pulls the encrypted backup bundle + the four `/srv/logs/{main,backup,docker,system}/` phase logs via scp using the `fetcher` user (see [Off-site replication](#off-site-replication-truenas-via-cron)).
-- **Wazuh**, eight live pipelines into `wazuh-home`, each with per-channel Discord via the `custom-discord` integrator: DNS (Pi-hole FTL sidecar → rules 100250-100253), ModSecurity (Vault VM `modsec-tail` sidecar → 100300-100305 + bw_deny 100320-100321, `band=high` pings), Squid (Pi-hole VM access.log → built-in squid decoder, `TCP_DENIED` pings), fail2ban (every host → custom `fail2ban-file` decoder + 100401), maintenance (Vault VM `main.sh` JSON status log → 100500-100502, nightly #maintenance report), host maintenance (the Pi-hole VM's, wazuh-home's and the VPS's `main.sh` status line → 100510-100512, #maintenance of each host's Discord category), dpkg config files (every host's `dpkg.log` → custom `dpkg-conffile` decoder + 100601, #config-files), and OPNsense firewall blocks from / to the Vault VM (syslog → rsyslog keeps only the Vault VM's lines → built-in pf decoder + 100700-100701, #firewall). The Vault VM's own raw `vw-logs/` + `bw-logs/` are still not shipped (see [ideas.md](ideas.md) #7).
+- **Wazuh**, eight live pipelines into `wazuh-home`, each with per-channel Discord via the `custom-discord` integrator: DNS (dmz-gw's Pi-hole FTL sidecar → rules 100250-100253), ModSecurity (Vault VM `modsec-tail` sidecar → 100300-100305 + bw_deny 100320-100321, `band=high` pings), Squid (dmz-gw's access.log → built-in squid decoder, `TCP_DENIED` pings), fail2ban (every host → custom `fail2ban-file` decoder + 100401), maintenance (Vault VM `main.sh` JSON status log → 100500-100502, nightly #maintenance report), host maintenance (the `main.sh` status line of the LAN Pi-hole VM, dmz-gw, wazuh-home, nids-home, the Proxmox host and the VPS → 100510-100512, #maintenance of each host's Discord category), dpkg config files (every host's `dpkg.log` → custom `dpkg-conffile` decoder + 100601, #config-files), and OPNsense firewall blocks from / to the Vault VM (syslog → rsyslog keeps only the Vault VM's lines → built-in pf decoder + 100700-100701, #firewall). The Vault VM's own raw `vw-logs/` + `bw-logs/` are still not shipped (see [ideas.md](ideas.md) #7).
 - **Operator**, `tail -f` for live debugging; log files are the source of truth for everything except the BW internal scheduler/UI/Redis logs (those are debug-only).
 
 ---
 
 ## 🔁 Log Rotation
 
-Vaultwarden, the modsec-tail sidecar's output, and the FTL-DB sidecar's output all append indefinitely and don't rotate themselves. BunkerWeb is the exception: it rotates its own logs from inside the container (see below), so there's deliberately no host config for `/srv/bw-logs`. Three host-side configs cover the rest across two VMs (two on the Vault VM, one on the Pi-hole VM). They live in `/etc/logrotate.d/<name>` and are NOT checked into this repo (created by hand from the snippets below). Pi-hole's own `pihole.log` is rotated by Pi-hole's bundled logrotate setup, no extra config needed for that. On `wazuh-home`, the OPNsense firewall lines (`/var/log/opnsense/vault-filter.log`) rotate with `/etc/logrotate.d/opnsense`, which is in the repo at [`wazuh-home/opnsense/logrotate-opnsense`](./wazuh-home/opnsense/logrotate-opnsense) (rsyslog reopens the file itself, so no `copytruncate` there).
+Vaultwarden, the modsec-tail sidecar's output, and the FTL-DB sidecar's output all append indefinitely and don't rotate themselves. BunkerWeb is the exception: it rotates its own logs from inside the container (see below), so there's deliberately no host config for `/srv/bw-logs`. Three host-side configs cover the rest across two VMs (two on the Vault VM, one on dmz-gw). They live in `/etc/logrotate.d/<name>` and are NOT checked into this repo (created by hand from the snippets below). Pi-hole's own `pihole.log` is rotated by Pi-hole's bundled logrotate setup, no extra config needed for that. On `wazuh-home`, the OPNsense firewall lines (`/var/log/opnsense/vault-filter.log`) rotate with `/etc/logrotate.d/opnsense`, which is in the repo at [`wazuh-home/opnsense/logrotate-opnsense`](./wazuh-home/opnsense/logrotate-opnsense) (rsyslog reopens the file itself, so no `copytruncate` there).
 
 `copytruncate` is **load-bearing** in every config below: the standard logrotate mode (rename + create new file) changes the file's inode, and CrowdSec tails by file descriptor, it would keep reading the renamed (eventually compressed-and-deleted) file forever and miss new entries. `copytruncate` keeps the same inode and truncates in place, so its open fd keeps seeing fresh writes uninterrupted.
 
 ### Vaultwarden VM
 
 #### `/etc/logrotate.d/vaultwarden`
+
+Repo copy as deployed: [`host-config/logrotate-vaultwarden`](host-config/logrotate-vaultwarden).
 
 ```
 /srv/vw-logs/vaultwarden.log {
@@ -1267,7 +1298,7 @@ The `letsencrypt/` subdir under `/srv/bw-logs/` is rotated internally by BunkerW
 
 #### `/etc/logrotate.d/modsec-events`
 
-Bounds the `modsec-tail.py` sidecar's output log (the flattened ModSecurity events the Wazuh agent ships). `copytruncate` so both the sidecar's append handle and the Wazuh agent's read handle stay valid across rotation.
+Bounds the `modsec-tail.py` sidecar's output log (the flattened ModSecurity events the Wazuh agent ships). Repo copy as deployed: [`host-config/logrotate-modsec-events`](host-config/logrotate-modsec-events). `copytruncate` so both the sidecar's append handle and the Wazuh agent's read handle stay valid across rotation.
 
 ```
 /var/log/modsec-events/events.log {
@@ -1281,11 +1312,11 @@ Bounds the `modsec-tail.py` sidecar's output log (the flattened ModSecurity even
 }
 ```
 
-### LAN Pi-hole VM
+### dmz-gw VM
 
 #### `/etc/logrotate.d/vault-dns`
 
-Bounds the FTL-DB sidecar's output log. Install logrotate first if it isn't there (`sudo apt install logrotate`), then `sudo nano /etc/logrotate.d/vault-dns` and paste:
+Bounds the FTL-DB sidecar's output log. Repo copy: [`dmz-gw/logrotate-vault-dns`](dmz-gw/logrotate-vault-dns) (the same block plus a one-line header). It moved with the sidecar from the LAN Pi-hole VM, whose copy was removed at the Vault VM's cutover. Install logrotate first if it isn't there (`sudo apt install logrotate`), then `sudo nano /etc/logrotate.d/vault-dns` and paste:
 
 ```
 /var/log/vault-dns/events.log {
@@ -1307,7 +1338,7 @@ Bounds the FTL-DB sidecar's output log. Install logrotate first if it isn't ther
 
 The human-readable maintenance logs at `/srv/logs/{main,backup,docker,system}/` are NOT rotated by logrotate, each phase script handles its own 30-day retention via `find -mtime +30 -delete` at the end of the run.
 
-The machine-readable JSON status log is the exception: it's a **single file** (`/srv/logs/status/vault-maint-status.jsonl`) the Wazuh agent tails continuously, so it needs `copytruncate` rotation (same reason as `vault-dns` / `bunkerweb` above, keep the agent's open fd valid). Host-side `/etc/logrotate.d/vault-maint-status`:
+The machine-readable JSON status log is the exception: it's a **single file** (`/srv/logs/status/vault-maint-status.jsonl`) the Wazuh agent tails continuously, so it needs `copytruncate` rotation (same reason as `vault-dns` / `bunkerweb` above, keep the agent's open fd valid). Host-side `/etc/logrotate.d/vault-maint-status` (repo copy as deployed: [`host-config/logrotate-vault-maint-status`](host-config/logrotate-vault-maint-status)):
 
 ```
 /srv/logs/status/vault-maint-status.jsonl {
@@ -1344,10 +1375,9 @@ Containers are started by the dedicated Podman user (`poduser`) instead of root 
 
 ### **Global Podman Compose Aliases**
 
-To simplify container management while keeping output suppressed globally (the compose file lists every env var on startup, including secrets), two helper functions are defined system-wide. Drop them into `/etc/profile.d/podman_compose_aliases.sh`:
+To simplify container management while keeping output suppressed globally (the compose file lists every env var on startup, including secrets), two helper functions are defined system-wide. Drop them into `/etc/profile.d/podman_compose_aliases.sh` (repo copy: [`host-config/podman_compose_aliases.sh`](host-config/podman_compose_aliases.sh), the same file on dmz-gw):
 
 ```bash
-# Global helpers for podman-compose
 pcup() {
     podman-compose up -d >/dev/null 2>&1
 }
@@ -1385,14 +1415,14 @@ Periodically auditing the VM with [Lynis](https://cisofy.com/lynis/) and trackin
 
 * `/etc/sudoers.d` permissions tightened to mode 750
 * Docker daemon removed entirely (was leftover from earlier debugging; on Debian 13's podman 5.x, `podman-compose config --services` produces clean output so docker is no longer needed for compose parsing)
-* SSH already hardened in `sshd_config`: `AllowUsers` restriction, tightened `MaxAuthTries`, `ClientAliveInterval` / `ClientAliveCountMax` for stale-session timeout, `LoginGraceTime`, `PermitRootLogin`, `X11Forwarding off`, `PrintLastLog yes` (Lynis SSH-7408), etc. Everything lives in the one main file; the `Include` of `sshd_config.d/` stays commented on purpose. Full reference copy in [REBUILD.md](REBUILD.md) (port left as a placeholder). Every SSH key in this setup is ED25519: admin logins and the TrueNAS fetch keys alike.
+* SSH already hardened in `sshd_config`: `AllowUsers` restriction, tightened `MaxAuthTries`, `ClientAliveInterval` / `ClientAliveCountMax` for stale-session timeout, `LoginGraceTime`, `PermitRootLogin`, `X11Forwarding off`, `PrintLastLog yes` (Lynis SSH-7408), etc. Everything lives in the one main file; the `Include` of `sshd_config.d/` stays commented on purpose. Full reference copy in [REBUILD.md](REBUILD.md) (port left as a placeholder); the file exactly as deployed: [`host-hardening/sshd_config-vault`](host-hardening/sshd_config-vault). Every SSH key in this setup is ED25519: admin logins and the TrueNAS fetch keys alike.
 * SSH, CIS items from the Wazuh SCA scan (2026-11-19): `UsePAM yes` (was `no`: PAM's session modules, so `libpam-tmpdir` and the logind session, now apply to SSH logins; adds no login method since password and keyboard-interactive auth stay off), `DisableForwarding yes`, `MACs` limited to SHA-2, `MaxStartups 10:30:60`. Backup of the pre-change file at `/root/sshd_config.bak`. The edge VPS got the same SSH lines, sudo files and `/dev/shm` line the same day, by hand (no Wazuh agent there), see [`vps/README.md` § SSH hardening](vps/README.md#ssh-hardening).
 * sudo, same scan: `/etc/sudoers.d/50-hardening` ([`host-hardening/sudoers-hardening`](host-hardening/sudoers-hardening), mode 0440) gives sudo its own log, `/var/log/sudo.log` (who, terminal, directory, target user, exact command, failed attempts too), and cuts the password cache to 5 minutes per terminal (default 15). Rotated monthly, 12 kept, by `/etc/logrotate.d/sudo-log` ([`host-hardening/logrotate-sudo-log`](host-hardening/logrotate-sudo-log)). Never edit sudoers.d in place: write to `/tmp`, `sudo visudo -cf` it, then `sudo install -m 0440` it, since a syntax error there breaks sudo for everyone.
 * `/dev/shm` mounted `noexec` (plus the existing `nosuid,nodev`) via an `/etc/fstab` line, `tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0`. Shared memory is world-writable and a common place for malware to drop and run a binary; now nothing there can be executed. Containers have their own `/dev/shm`. Check: `findmnt -kn /dev/shm` shows `noexec`.
 * Left alone from that scan on purpose: `su` restriction, `ENCRYPT_METHOD` in `login.defs` and `nullok` removal. Each means editing a package-owned file, and `system-update.sh` holds back packages whose config files were edited, so it would quietly stop `util-linux` / `login` / PAM updates. Debian already hashes with yescrypt, no account has an empty password, and `su` isn't used (sudo is). Also accepted: separate partitions, bootloader password, chrony (timesyncd passes), journal-remote and AIDE (Wazuh ships logs and does FIM), password aging (SSH is key-only). Host firewall and auditd are possible later projects.
-* **fail2ban** for SSH bruteforce protection (`/etc/fail2ban/jail.local` enables the `sshd` jail with `maxretry=3 / findtime=10m / bantime=1h`, reading `/var/log/auth.log`). Belt-and-suspenders on top of the key-only auth + `AllowUsers` posture above. Requires `rsyslog` to populate `/var/log/auth.log` (Debian 13 is journald-only by default; `sudo apt install rsyslog -y` ships the package config that splits authpriv events into that file). The same fail2ban + rsyslog setup runs on the edge VPS; see [`vps/README.md` § "fail2ban for SSH"](vps/README.md). Separate from CrowdSec, which handles application-layer scenarios (Vaultwarden bruteforce, community blocklists, etc.) at BunkerWeb + the VPS firewall bouncer.
+* **fail2ban** for SSH bruteforce protection (`/etc/fail2ban/jail.local`, repo copy [`host-hardening/jail-vault.local`](host-hardening/jail-vault.local), enables the `sshd` jail with `maxretry=3 / findtime=10m / bantime=1h`, reading `/var/log/auth.log`). Belt-and-suspenders on top of the key-only auth + `AllowUsers` posture above. Requires `rsyslog` to populate `/var/log/auth.log` (Debian 13 is journald-only by default; `sudo apt install rsyslog -y` ships the package config that splits authpriv events into that file). The same fail2ban + rsyslog setup runs on the edge VPS; see [`vps/README.md` § "fail2ban for SSH"](vps/README.md). Separate from CrowdSec, which handles application-layer scenarios (Vaultwarden bruteforce, community blocklists, etc.) at BunkerWeb + the VPS firewall bouncer.
 * `libpam-tmpdir` for per-session `$TMPDIR` isolation (mitigates `/tmp` symlink and info-leak attacks)
-* **Kernel modules blocked from loading**, one `/etc/modprobe.d/` file per vulnerability, each line `install <module> /bin/false`. An unprivileged process can otherwise get a module auto-loaded just by opening the matching socket type, which is how these local-root bugs get reached. Nothing on this VM uses any of them. Same set on the edge VPS ([`vps/README.md`](vps/README.md) § Kernel modules blocked).
+* **Kernel modules blocked from loading**, one `/etc/modprobe.d/` file per vulnerability, each line `install <module> /bin/false`. An unprivileged process can otherwise get a module auto-loaded just by opening the matching socket type, which is how these local-root bugs get reached. Nothing on this VM uses any of them. Same set on the edge VPS ([`vps/README.md`](vps/README.md) § Kernel modules blocked) and on dmz-gw. Repo copies of all five files: [`host-hardening/`](host-hardening/) (`disable-algif.conf`, `dirtyfrag.conf`, `pintheft.conf`, `disable-sctp.conf`, `attack-surface.conf`).
 
   | File | Blocks | Added | Why |
   |---|---|---|---|
@@ -1401,6 +1431,8 @@ Periodically auditing the VM with [Lynis](https://cisofy.com/lynis/) and trackin
   | `pintheft.conf` | `rds`, `rds_tcp`, `rds_rdma` | 2026-05-21 | **PinTheft**, CVE-2026-43494 (public PoC 2026-05-21): double page release in RDS (Reliable Datagram Sockets) zerocopy send, chained with io_uring into a page-cache write of a SUID-root binary |
   | `disable-sctp.conf` | `sctp` | 2026-11-18 | **nginx2root** (CVE-2026-123007 et al.): its root step is an SCTP kernel bug (no CVE yet), turning an nginx worker RCE into host root, including out of a container |
   | `attack-surface.conf` | ~70 modules: rare network protocols (dccp, tipc, can, ax25, l2tp, ...), tunnel devices (ipip, sit, gre, vxlan, ...), filesystems nothing here mounts (cramfs, hfs, udf, squashfs, ...), hardware a VM doesn't have (usb-storage, firewire, thunderbolt, floppy) | 2026-11-19 | Ahead of time instead of after the next disclosure: all four bugs above lived in code like this. Checked against `lsmod` first, nothing in use is in it. Repo copy with the full list and what's deliberately left alone: [`host-hardening/attack-surface.conf`](host-hardening/attack-surface.conf) |
+
+  Each of the four per-vulnerability files says the same in its header comment: the bug and CVE, what the module is, when it was added on each machine, and the `debsecan` line to check the kernel fix.
 
   All four per-vulnerability files were interim mitigations until patched kernels shipped. They stay anyway: nothing here uses those modules, so the block costs nothing and keeps the next bug in the same code unreachable too. Whether the installed kernel has the actual fixes: `sudo debsecan --suite trixie | grep -E "CVE-2026-(31431|43284|43500|43494)"` (no output = fixed or not affected).
 
@@ -1421,7 +1453,7 @@ Periodically auditing the VM with [Lynis](https://cisofy.com/lynis/) and trackin
 
 A handful of Lynis suggestions are intentionally not acted on:
 
-* **Single nameserver** (NETW-2705): the LAN Pi-hole is the trusted DNS chokepoint (DoH-encrypted upstream + queries logged into Wazuh); adding a fallback resolver would route around both, making it pointless.
+* **Single nameserver** (NETW-2705): dmz-gw's Pi-hole is the trusted DNS chokepoint (DoH-encrypted upstream + queries logged into Wazuh); adding a fallback resolver would route around both, making it pointless.
 * **Separate /home, /var partitions** (FILE-6310): overkill for a single-purpose 30 GB VM.
 * **GRUB password** (BOOT-5122): low value when only the Proxmox console can boot the VM.
 * **Remote logging** (LOGG-2154) and **malware scanner** (HRDN-7230): the Wazuh agent + syscheck cover both layers.
@@ -1600,7 +1632,7 @@ The backup system is designed to be **reproducible**, **self-contained**, **futu
 
 ### **Backup Bundle Structure**
 
-Each daily backup produces a self-contained bundle:
+Each daily backup produces a self-contained bundle (on the VM as below; TrueNAS and the Storage Box keep it as `vaultwarden-backup-bundle-YYYY-MM-DD-HHMMSS.tar.gz`, the time being the bundle's own, so a second bundle of the same day never replaces the first):
 
 ```
 vaultwarden-backup-bundle-YYYY-MM-DD.tar.gz
@@ -1799,7 +1831,7 @@ MINISIGN_VERSION="0.12"
 
 Each backup bundle is **self-contained** and includes age + minisign binaries for both Linux and Windows. See `DECRYPT.txt` (included in every bundle) for detailed step-by-step instructions. High-level flow:
 
-1. **Extract the outer bundle**, `tar xzf vaultwarden-backup-bundle-YYYY-MM-DD.tar.gz`
+1. **Extract the outer bundle**, `tar xzf vaultwarden-backup-bundle-YYYY-MM-DD-HHMMSS.tar.gz` (the copy from TrueNAS or the Storage Box; on the VM itself it has no `-HHMMSS`)
 2. **Verify the signature** (CRITICAL, do not skip):
    ```bash
    ./minisign -V -p /path/to/your-trusted-minisign.pub -m vw-data-backup-YYYY-MM-DD.tar.gz.age

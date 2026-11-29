@@ -1,10 +1,11 @@
 <!--
   Wazuh <localfile> for the nightly maintenance status line written by
-  main.sh on the Pi-hole VM, wazuh-home and (once it has an agent) the
-  edge VPS. Not for the Vault VM, which has vault-maint-agent.localfile.xml.
+  main.sh on the LAN Pi-hole VM, wazuh-home, dmz-gw, nids-home, the edge
+  VPS and the Proxmox host. Not for the Vault VM, which has
+  vault-maint-agent.localfile.xml.
 
   Append to /var/ossec/etc/ossec.conf on that host, then restart:
-      Pi-hole VM / VPS:  sudo systemctl restart wazuh-agent
+      every other host:  sudo systemctl restart wazuh-agent
       wazuh-home:        sudo systemctl restart wazuh-manager
   Check:
       sudo grep maint-status /var/ossec/logs/ossec.log | tail -2

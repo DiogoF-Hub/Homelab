@@ -2,7 +2,8 @@
 #
 # main.sh: nightly OS update for wazuh-home (manager + indexer + dashboard).
 # Run by root's cron. apt update / full-upgrade / autoremove / clean, refresh
-# the indexer's GeoIP database, log to the TrueNAS share, and reboot only
+# the indexer's GeoIP database, log locally to /srv/logs (TrueNAS pulls the
+# logs over SFTP as `fetcher`, wazuh-home mounts nothing), and reboot only
 # when the update needs it (a package wrote /var/run/reboot-required, or
 # needrestart sees a newer kernel than the running one).
 #
@@ -34,11 +35,9 @@ TODAY_DATE="$(date '+%Y-%m-%d')"
 # Logs and backups older than this number of days will be deleted
 RETENTION_DAYS=30
 
-# Paths
-MOUNT_POINT="/mnt/truenas-logs"
-LOG_DIR="${MOUNT_POINT}/wazuh"
-SYSTEM_LOG_DIR="${LOG_DIR}/system"
-SYSTEM_LOG="${SYSTEM_LOG_DIR}/system-autoupdate-${TODAY_DATE}.log"
+# Paths: local, world-readable, so TrueNAS's truenas-script.sh can pull the
+# logs as the unprivileged `fetcher` user (SFTP only).
+LOG_DIR="/srv/logs"
 
 # Lock file to prevent concurrent runs
 LOCK_FILE="/var/run/autoupdate.lock"
@@ -63,16 +62,46 @@ MAINT_STEP="start"
 MAINT_ERRORS=()
 MAINT_FATAL=""
 MAINT_EMITTED=""
+MAINT_LOGS=()        # this run's log files, set once their paths are known
 MAINT_KV=()
 MAINT_UPGRADABLE=()
 MAINT_HELD_UPDATES=()
 
+# maint_log_errors STATUS: the error-looking lines from the end of this
+# run's logs (MAINT_LOGS), joined with " | ", max 6 lines / 600 characters,
+# for the report's Details: apt/dpkg "E:"/"W:" lines, dpkg errors and
+# anything saying error or failed. For a fail with no such line, the last 3
+# log lines instead, so the report never says nothing about a real failure.
+maint_log_errors() {
+    local status="$1" f tail_lines="" picked
+    for f in "${MAINT_LOGS[@]}"; do
+        [ -r "$f" ] && tail_lines+="$(tail -n 60 "$f" 2>/dev/null)"$'\n'
+    done
+    [ -n "$tail_lines" ] || return 0
+    tail_lines=$(printf '%s' "$tail_lines" | tr -d '\000-\010\013-\037' \
+        | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+        | grep -v -E '^$|^(Get|Hit|Ign|Fetched|Reading|Building|Calculating)[: ]' || true)
+    # Whole words only, so package names like fail2ban or liberror-perl in
+    # apt's normal output don't count as errors.
+    picked=$(grep -i -E '^(E|W): |^dpkg: |\[ERROR\]|\[✗\]|\berror\b|\bfailed\b' <<< "$tail_lines" | tail -n 6 || true)
+    if [ -z "$picked" ] && [ "$status" = "fail" ]; then
+        picked=$(tail -n 3 <<< "$tail_lines")
+    fi
+    picked=$(paste -sd'|' <<< "$picked" | sed 's/|/ | /g')
+    printf '%s' "${picked:0:600}"
+}
+
 # maint_emit [key=value ...]: append the run's status line.
 maint_emit() {
-    local status="ok" sev="info" json kv key val
+    local status="ok" sev="info" json kv key val detail
     (( ${#MAINT_ERRORS[@]} )) && status="degraded"
     [[ -n "$MAINT_FATAL" ]] && status="fail" && MAINT_ERRORS=("$MAINT_FATAL" "${MAINT_ERRORS[@]}")
     [[ "$status" != "ok" ]] && sev="warn"
+    # Not ok: add the real error lines from the logs (the report's Details).
+    if [[ "$status" != "ok" ]]; then
+        detail=$(maint_log_errors "$status")
+        [[ -n "$detail" ]] && set -- "$@" "fail_detail=$detail"
+    fi
     # maint_sev, not status, is what the rules match: Wazuh reserves
     # "status" as a static field a rule can't match with <field>.
     json=$(printf '{"event_type":"host_maint","role":"%s","host":"%s","ts":"%s","status":"%s","maint_sev":"%s"' \
@@ -132,15 +161,17 @@ if ! apt-get -o DPkg::Lock::Timeout="$APT_LOCK_TIMEOUT" -s check > /dev/null 2>&
     exit 1
 fi
 
-# === VERIFY SMB MOUNT ===
-if ! mountpoint -q "$MOUNT_POINT"; then
-    echo "Mount $MOUNT_POINT is not mounted. Aborting." >&2
-    MAINT_FATAL="TrueNAS log share $MOUNT_POINT not mounted, nothing was updated"
-    exit 1
-fi
+# === LOG LOCATION ===
+# Local folders, world-readable (755 / 644), so fetcher can read them.
+SYSTEM_LOG_DIR="${LOG_DIR}/system"
+SYSTEM_LOG="${SYSTEM_LOG_DIR}/system-autoupdate-${TODAY_DATE}.log"
 
-# Ensure all log directories exist
+# Logs the report's Details are read from on a problem
+MAINT_LOGS=("$SYSTEM_LOG")
+
+umask 022
 mkdir -p "$SYSTEM_LOG_DIR"
+chmod 755 "$LOG_DIR" "$SYSTEM_LOG_DIR"
 
 # ======================
 # 1. SYSTEM UPDATE
@@ -182,7 +213,9 @@ maint_apt_snapshot
 
 # Upgrade openssh-server first, keeping existing config
 echo -e "\n[->] Upgrading openssh-server (keeping config)..."
-apt-get install --only-upgrade "${APT_CONF_OPTS[@]}" openssh-server -y \
+# UCF_FORCE_CONFFOLD=1: sshd_config is managed by ucf, not plain dpkg, so
+# --force-confold alone doesn't cover it; this keeps the hardened copy.
+UCF_FORCE_CONFFOLD=1 apt-get install --only-upgrade "${APT_CONF_OPTS[@]}" openssh-server -y \
     || MAINT_ERRORS+=("openssh-server upgrade failed")
 
 # Held packages (the Wazuh stack) are listed as "kept back" and skipped;
@@ -273,6 +306,8 @@ if [ -n "$REBOOT_REASON" ]; then
     [ -n "$GEOIP_CHANGED" ] && GEOIP_STATUS="updated, loaded by the reboot"
     maint_emit "reboot=rebooting ($REBOOT_REASON)" "geoip=$GEOIP_STATUS"
     sleep 15
+    # Flush everything to disk before the reboot.
+    sync
     reboot -h now
 else
     echo "[->] No reboot required."

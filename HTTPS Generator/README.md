@@ -112,6 +112,7 @@ If files already exist, the script will ask before overwriting.
 | `--no-tailnet` | Exclude the Tailscale domain from the SAN list |
 | `--no-ip` | Exclude IP addresses from the SAN list |
 | `--ip <x.x.x.x>` | Add an IP address to the SAN (repeatable) |
+| `--dns <name>` | Add an extra DNS name to the SAN (repeatable), e.g. `pi.hole` |
 
 If a suffix was left empty during setup, the corresponding SAN is disabled automatically (no need for `--no-local` or `--no-tailnet`).
 
@@ -126,6 +127,9 @@ If a suffix was left empty during setup, the corresponding SAN is disabled autom
 
 # Add multiple IP addresses
 ./generate_cert.sh server01 --ip 192.168.1.10 --ip 10.0.0.5
+
+# Extra DNS name next to the generated ones (Pi-hole answers on pi.hole too)
+./generate_cert.sh pihole --dns pi.hole --ip 192.168.1.2
 
 # Custom domain with IP fallback
 ./generate_cert.sh pihole.home.lab --no-local --no-tailnet --ip 192.168.1.2

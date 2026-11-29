@@ -89,7 +89,7 @@ gap at restore time, when it's already too late. A deadman's switch converts
    backup still ran; you just lose the monitoring signal for one day. Don't
    fail the whole backup on a monitoring-endpoint blip.
 
-4. Add the ping host to `squid/vault_domains_allow_proxy.txt` so Squid doesn't block it:
+4. Add the ping host to `dmz-gw/squid/vault_domains_allow_proxy.txt` so Squid doesn't block it:
    - SaaS: `hc-ping.com`
    - Self-hosted: your FQDN for the Healthchecks instance
 
@@ -164,7 +164,7 @@ touch starts failing.
    with the vault bundle, they're tiny and useful post-incident.
 
 4. Allowlist entries (mirror any new one in BOTH `vault_domains_allow_dns.txt`
-   and `squid/vault_domains_allow_proxy.txt`, the usual lockstep
+   and `dmz-gw/squid/vault_domains_allow_proxy.txt`, the usual lockstep
    convention):
    - **`lynis-latest-version.cisofy.com`**, REQUIRED regardless of install
      method. `lynis audit system` runs a version check against this host (a
@@ -801,7 +801,7 @@ follow-on subsection below.
 
 Currently two manually-synced files in this repo encode the same
 intent in different formats:
-- `squid/vault_domains_allow_proxy.txt`: Squid `dstdomain` syntax
+- `dmz-gw/squid/vault_domains_allow_proxy.txt`: Squid `dstdomain` syntax
   (one host per line; leading dot = apex + subdomains)
 - `vault_domains_allow_dns.txt` (Vaultwarden root): two-section file.
   Bulk section: bare-domain exact-match entries, consumed by Pi-hole's
@@ -1122,7 +1122,7 @@ Cons:
 - **Adds `gh` to the VM** as a dependency (`apt install gh` after adding
   GitHub's apt repo, and a repo-line/key step in `REBUILD.md`). Also
   means `packages.github.com` (or wherever you source `gh`) gets added
-  to `squid/vault_domains_allow_proxy.txt`.
+  to `dmz-gw/squid/vault_domains_allow_proxy.txt`.
 - **Requires `gh auth status` to be authenticated** (or use
   `--bundle-from-oci` + a downloaded bundle file, possible but more
   verbose). Auth setup is a one-time step but it IS a step.

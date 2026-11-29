@@ -43,7 +43,11 @@ cloudflare.com
 www.cloudflare.com
 api.cloudflare.com
 .argotunnel.com
-.r2.cloudflarestorage.com
+# Disabled 2026-11-25: anyone can create an R2 bucket under this name, and
+# Wazuh shows no Vault VM traffic to it (all traffic checked since 2026-10-27,
+# denials since 2026-07-13). If the cf-tunnel compose variant ever needs it,
+# Squid denies it, #squid pings with the exact host: add that host only.
+#.r2.cloudflarestorage.com
 
 # ================================
 # Docker / Podman / Containers
@@ -157,7 +161,10 @@ icons.bitwarden.net
 # Other packages / repos
 # ================================
 packagecloud.io
-.cloudfront.net
+# Disabled 2026-11-25: anyone can create a CloudFront distribution, and Wazuh
+# shows no Vault VM traffic to it (same check as .r2.cloudflarestorage.com).
+# Docker Hub's CloudFront host is allowed by name above.
+#.cloudfront.net
 dl.google.com
 
 # ================================

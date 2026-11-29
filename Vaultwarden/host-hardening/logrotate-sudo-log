@@ -1,4 +1,4 @@
-# /etc/logrotate.d/sudo-log on the Vault VM and the edge VPS
+# /etc/logrotate.d/sudo-log on the Vault VM (the same file on every host)
 #
 # sudo's own log file (Defaults logfile in /etc/sudoers.d/50-hardening).
 # Nothing rotates it by default, so without this it grows forever. sudo opens

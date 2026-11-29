@@ -195,7 +195,7 @@ public-VPS posture: SSH on a non-default port, key-based authentication
 only (ED25519 keys, like everywhere in this setup), root login disabled,
 only the operational user permitted, short failure window. Everything lives in `/etc/ssh/sshd_config` itself: the
 `Include /etc/ssh/sshd_config.d/*.conf` line stays commented and
-`sshd_config.d/` is empty, one file to read. `auto-update.sh` keeps the
+`sshd_config.d/` is empty, one file to read. The file exactly as deployed: [`sshd_config-vps`](sshd_config-vps). `auto-update.sh` keeps the
 local file on openssh-server upgrades (`UCF_FORCE_CONFFOLD`).
 
 The exact port number doesn't matter much (it's not a security control,
@@ -203,8 +203,9 @@ just noise reduction against drive-by scanners), but it does need to
 match the UFW allow rule below.
 
 Four more lines on 2026-11-19, the same CIS Debian 13 items the home
-VM's Wazuh SCA scan flagged there (no agent on the VPS, so checked by
-hand with `sudo sshd -T`):
+VM's Wazuh SCA scan flagged there (the VPS had no agent yet, so they
+were checked by hand with `sudo sshd -T`; its own agent runs the same
+scan since 2026-11-29):
 
 * `UsePAM yes` (was `no`). PAM's account + session modules now run for
   SSH logins (logind session, `libpam-tmpdir` if installed). Adds no
@@ -249,12 +250,12 @@ for an unrelated reason). Hetzner web console is the way back in if not:
 
 ### sudo and `/dev/shm`
 
-Same as the home VM (2026-11-19), same repo files:
+Same as the home VM (2026-11-19), same content; this folder has its own copies:
 
-* `/etc/sudoers.d/50-hardening` ([`../host-hardening/sudoers-hardening`](../host-hardening/sudoers-hardening), mode `0440`): sudo keeps its own log of every command at `/var/log/sudo.log`, and the password stays valid 5 minutes instead of 15. Installed through `visudo -cf` on a temp copy first, a broken sudoers file locks out sudo:
+* `/etc/sudoers.d/50-hardening` ([`sudoers-hardening`](sudoers-hardening), mode `0440`): sudo keeps its own log of every command at `/var/log/sudo.log`, and the password stays valid 5 minutes instead of 15. Installed through `visudo -cf` on a temp copy first, a broken sudoers file locks out sudo:
   `sudo visudo -cf /tmp/50-hardening && sudo install -m 0440 -o root -g root /tmp/50-hardening /etc/sudoers.d/50-hardening`.
   Sits next to cloud-init's `90-cloud-init-users`, leave that one alone.
-* `/etc/logrotate.d/sudo-log` ([`../host-hardening/logrotate-sudo-log`](../host-hardening/logrotate-sudo-log)): monthly, 12 kept, compressed. Nothing else rotates `sudo.log`.
+* `/etc/logrotate.d/sudo-log` ([`logrotate-sudo-log`](logrotate-sudo-log)): monthly, 12 kept, compressed. Nothing else rotates `sudo.log`.
 * `/dev/shm` mounted `noexec` (plus `nosuid,nodev`) via an `/etc/fstab` line, `tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0`, then `sudo systemctl daemon-reload && sudo mount -o remount /dev/shm`. World-writable shared memory is a classic drop-and-run spot for malware; nothing on the VPS runs programs from it. The Debian installer's `/dev/sr0 /media/cdrom0` line is commented out in the same file (no CD drive on a cloud VM, `findmnt --verify` warned about it). Check: `findmnt -kn /dev/shm` shows `noexec`, `sudo findmnt --verify` is clean.
 
 ### Kernel modules blocked
@@ -267,7 +268,9 @@ One `/etc/modprobe.d/` file per vulnerability, each line `install <module> /bin/
 | `dirtyfrag.conf` | `esp4`, `esp6`, `rxrpc` | 2026-05-11 | Dirty Frag, CVE-2026-43284 + CVE-2026-43500 |
 | `pintheft.conf` | `rds`, `rds_tcp`, `rds_rdma` | 2026-05-21 | PinTheft, CVE-2026-43494 |
 | `disable-sctp.conf` | `sctp` | 2026-11-19 | nginx2root's root step (SCTP bug, no CVE yet) |
-| `attack-surface.conf` | ~70 unused protocols, tunnels, filesystems, hardware | 2026-11-19 | Ahead of time; same file as the home VM, [`../host-hardening/attack-surface.conf`](../host-hardening/attack-surface.conf) |
+| `attack-surface.conf` | ~70 unused protocols, tunnels, filesystems, hardware | 2026-11-19 | Ahead of time; same file as the home VM, [`attack-surface.conf`](attack-surface.conf) |
+
+All five files are identical on the Vault VM, the VPS and dmz-gw; the VPS's repo copies are in this folder. Each per-vulnerability file has a header comment with the bug, the CVE, when it was added on each machine and the `debsecan` check.
 
 Plus `/etc/sysctl.d/90-attack-surface.conf` ([`sysctl-hardening.conf`](sysctl-hardening.conf)): io_uring off (`kernel.io_uring_disabled = 2`) and, unlike the home VM, unprivileged user namespaces off (`kernel.unprivileged_userns_clone = 0`). The VPS runs no containers, and most container-escape / local-root exploits start by creating a user namespace. Check: `cat /proc/sys/kernel/io_uring_disabled /proc/sys/kernel/unprivileged_userns_clone` shows `2` and `0`.
 
@@ -282,6 +285,25 @@ echo "install sctp /bin/false" | sudo tee /etc/modprobe.d/disable-sctp.conf
 It only works because Debian builds these as modules (`grep CONFIG_IP_SCTP= /boot/config-$(uname -r)` shows `=m`; a built-in `=y` would ignore the file), and it doesn't unload a module that's already loaded (`lsmod | grep -w <module>`, then `rmmod` or reboot). After every change in `/etc/modprobe.d/`, run `sudo update-initramfs -u`: the initramfs carries its own copy of the directory, and early-boot modules ignore blocks it doesn't have (`lsinitramfs /boot/initrd.img-$(uname -r) | grep modprobe.d/` to check). Effective set: `sudo modprobe -c | grep -E "^install \S+ /bin/false"`. `mdadm.conf` in the same dir comes with the mdadm package; leave it alone.
 
 The VPS nginx itself isn't reachable by those nginx bugs: it's a pure `stream` passthrough (no `http` server, no TLS, no `resolver`, no `ssl_preread`), and the fixes ride in through the nightly `auto-update.sh` as Debian ships them.
+
+### Audit tools and libpam-tmpdir
+
+Same set as the Vault VM (`Vaultwarden/README.md` § Base hardening pass has
+what each one does), added 2026-11-24:
+
+```bash
+sudo apt install -y libpam-tmpdir apt-listbugs debsums debsecan
+```
+
+* `libpam-tmpdir`: a private `$TMPDIR` per login session.
+* `apt-listbugs`: warns about, and holds back, packages with an open
+  critical/grave Debian bug. The nightly `main.sh` handles it (see
+  Automated maintenance below).
+* `debsums` (`sudo debsums -c`) and `debsecan`
+  (`sudo debsecan --suite trixie --format report --only-fixed`): run by hand.
+  `debsecan` pulls in `exim4` for local mail; Debian sets it to listen on
+  127.0.0.1 / ::1 only (`sudo ss -tlnp | grep ':25 '`), and UFW blocks 25
+  anyway.
 
 ### fail2ban for SSH
 
@@ -312,13 +334,13 @@ sudo apt install fail2ban -y
 sudo nano /etc/fail2ban/jail.local
 ```
 
-Contents of `/etc/fail2ban/jail.local`:
+Contents of `/etc/fail2ban/jail.local` (repo copy as deployed: [`jail-vps.local`](jail-vps.local)):
 
 ```ini
 [sshd]
 enabled = true
 backend = auto
-port = ssh
+port = <ssh_port>
 filter = sshd
 logpath = /var/log/auth.log
 maxretry = 3
@@ -327,6 +349,10 @@ bantime = 1h
 ```
 
 Three failed SSH auth attempts within 10 minutes earn a 1-hour ban.
+`port` must be the real SSH port (the same `<ssh_port>` as in
+`sshd_config`): fail2ban bans only the ports listed here, and
+`port = ssh` means 22, where nothing listens, so a banned IP could
+keep trying on the real port (found and fixed 2026-11-24).
 `backend = auto` paired with an explicit `logpath` forces fail2ban
 to file-poll `/var/log/auth.log` (which is why rsyslog matters; the
 alternative `backend = systemd` reads journald directly and skips
@@ -497,14 +523,17 @@ key**: it goes into the VPS's `/etc/wireguard/wg0.conf` as
 | Public key | (paste the VPS's public key, from `cat /etc/wireguard/public.key`) |
 | Endpoint address | `<vps_public_ipv4>` |
 | Endpoint port | `51820` |
-| Allowed IPs | `10.10.10.1/32, 192.168.50.0/24` |
+| Allowed IPs | `10.10.10.1/32` |
 | Keepalive | `25` |
 | Instances | `vps-tunnel` |
 
-The Allowed IPs include both the VPS's tunnel IP and the home DMZ
-subnet. The tunnel IP is for the peer relationship; the DMZ subnet
-is the routable network the VPS will originate connections into
-(via the proxy_pass to 192.168.50.3).
+On this side, Allowed IPs are the addresses the VPS may send *from*.
+The VPS always sends from its tunnel IP (nginx and the bouncer
+re-originate every connection), so `10.10.10.1/32` is all it needs.
+A home subnet here would also let packets out of the tunnel that
+claim to come from that subnet. Which home hosts the VPS may send
+*to* is set on the VPS side, in `wg0.conf`'s AllowedIPs (one /32 per
+host), and by the VPS_TUNNEL rules below.
 
 ### Assign the WG interface
 
@@ -533,6 +562,15 @@ preservation; see "Real client IP preservation" section below):
 | 1 | Pass   | TCP      | 10.10.10.1 | 192.168.50.3   | 443  | VPS to Vault on 443          | Yes |
 | 2 | Pass   | TCP      | 10.10.10.1 | 192.168.50.3   | 80   | VPS to Vault on 80           | Yes |
 | 3 | Pass   | TCP      | 10.10.10.1 | 192.168.50.3   | 8080 | VPS bouncer to CrowdSec LAPI | Yes |
+| 4 | Pass   | TCP      | 10.10.10.1 | wazuh-home     | 1514, 1515 | VPS Wazuh agent        | Yes |
+
+Rule #4 is for the VPS's Wazuh agent (wazuh-home is the Wazuh
+manager VM, see [`../wazuh-home/`](../wazuh-home/)): 1514 for events,
+1515 for enrolment, one port alias (`Wazuh_Agent_Ports`). Leaving
+1515 open is fine because the manager only enrols agents that give
+its enrolment password (see "Agent enrolment password" in the
+wazuh-home README). The Minecraft VM's rule lives in
+[`Minecraft-Server/README.md`](../../Minecraft-Server/README.md).
 
 Rule #3 is for the VPS-side CrowdSec firewall bouncer to pull ban
 decisions from the home LAPI; see "CrowdSec bouncer (block banned
@@ -546,7 +584,8 @@ pieces on the VPS.
 
 When adding new services later, append matching pass rules above any
 default deny on this interface and add the matching nginx stream
-block + UFW rule on the VPS.
+block + UFW rule on the VPS. A new home host also needs its /32 in
+the VPS's `AllowedIPs` (see the template header).
 
 ### Sanity check
 
@@ -853,6 +892,16 @@ home VMs' update scripts: a locally edited config file (nginx
 failing the package at dpkg's keep-or-replace prompt, and the package's
 new default lands next to it as `<file>.dpkg-dist`.
 
+**apt-listbugs** (installed like on the Vault VM, see the audit tools
+below) checks Debian's bug tracker before every upgrade. When a new
+version has an open critical/grave bug, it pins that package at the
+installed version and stops the whole apt run. The script then retries
+once, so everything else still gets upgraded, and the run reports
+degraded with the held-back package and its bug (`listbugs_pins`, shown on
+Discord as **📌 Held back by apt-listbugs**). Same logic as the Vault VM's
+`system-update.sh`. apt-listbugs' daily timer removes the pin once the bug
+is fixed.
+
 Single script, no orchestrator. The VPS has no containers and no
 data to coordinate, so the multi-phase pattern from
 [`scripts/root_scripts/`](../scripts/root_scripts/) on the Vault VM
@@ -873,12 +922,18 @@ Same policy as the Pi-hole VM and `wazuh-home`.
 
 Like those two, every run ends with one JSON status line in
 `/var/log/maint-status.jsonl` (ok / degraded / fail, what failed, apt
-packages, reboot). On the home hosts the Wazuh agent ships it to the
-nightly Discord report; the VPS has no agent yet, so for now the line
-only stays local. Once the agent is in, add
+packages, reboot). The VPS's Wazuh agent ships it (see
+[Wazuh agent](#wazuh-agent) below:
 [`host-maint.localfile.xml`](../wazuh-home/maintenance/host-maint.localfile.xml)
-and [`logrotate-maint-status`](../wazuh-home/maintenance/logrotate-maint-status)
-and the report shows up in **#maintenance of the VPS category**.
+appended to its `ossec.conf`,
+[`logrotate-maint-status`](../wazuh-home/maintenance/logrotate-maint-status)
+as `/etc/logrotate.d/maint-status`), and the report shows up in
+**#maintenance of the VPS category**.
+
+Before `apt-get update` the script also sets the `wazuh-agent` apt hold
+again if it's missing: a remote (WPK) agent upgrade from wazuh-home
+installs the package with `dpkg`, which drops the hold, and the agent
+must never get ahead of the manager.
 
 ### Deploying the script
 
@@ -975,7 +1030,8 @@ AllowUsers admin fetcher
 
 And make `fetcher` SFTP-only with a `Match` block at the **very end** of
 `/etc/ssh/sshd_config` (same block as the Vault VM, see
-[REBUILD.md](../REBUILD.md) Phase 2). It must stay last: every line after
+[REBUILD.md](../REBUILD.md) Phase 2; the whole file as deployed:
+[`sshd_config-vps`](sshd_config-vps)). It must stay last: every line after
 a `Match` belongs to it.
 
 ```
@@ -1022,7 +1078,7 @@ sudo tail -50 /srv/logs/system/system-autoupdate-*.log
 
 And from the TrueNAS side, dry-run the pull as the user that owns
 the SSH key. Use the same host name `truenas-script.sh` uses
-(`VPS_HOST`): TrueNAS's `known_hosts` entry is keyed on it, so a
+(`VPS_HOST` in its `truenas-script.env`): TrueNAS's `known_hosts` entry is keyed on it, so a
 different spelling (raw IP vs name) fails host-key verification for an
 unrelated reason.
 
@@ -1041,6 +1097,51 @@ scp -i /root/.ssh/fetcher_automation_vps -P <ssh_port> \
 If both succeed, wire the actual pull into the TrueNAS-side script
 that already pulls from the Vault VM (or stand up a sibling script
 pointing at the VPS).
+
+---
+
+## Wazuh agent
+
+Agent `vault-deb13-fsn1` (installed 2026-11-29), enrolled with
+`wazuh-home` over the WireGuard tunnel: `wg0.conf`'s `AllowedIPs` has a
+/32 for wazuh-home, and OPNsense rule #4 above lets the VPS's tunnel IP
+reach it on 1514 (events) and 1515 (enrolment). Same steps as every
+other host:
+
+1. Install it with the command from the Wazuh dashboard (*Agents →
+   Deploy new agent*: Linux DEB amd64, the manager's address, the agent
+   name), then `sudo systemctl daemon-reload` and
+   `sudo systemctl enable --now wazuh-agent`.
+2. **Enrolment password**: `sudo` drops an exported
+   `WAZUH_REGISTRATION_PASSWORD`, which gave "Invalid password" here. What
+   worked: write the password into `/var/ossec/etc/authd.pass` (owner
+   `root:wazuh`, mode 640), restart the agent once, check it's Active
+   on the manager, then delete the file. Never type it on a command line
+   that lands in the shell history.
+3. Add the Wazuh apt repository from the official docs (GPG key into
+   `/usr/share/keyrings`, the sources entry), so the nightly run sees new
+   agent versions, then `sudo apt-mark hold wazuh-agent` (check with
+   `apt-mark showhold`).
+4. Append [`host-maint.localfile.xml`](../wazuh-home/maintenance/host-maint.localfile.xml)
+   to `/var/ossec/etc/ossec.conf`, install
+   [`logrotate-maint-status`](../wazuh-home/maintenance/logrotate-maint-status)
+   as `/etc/logrotate.d/maint-status`, restart the agent.
+
+Checks: on wazuh-home `sudo /var/ossec/bin/agent_control -l` lists the
+agent as Active; on the VPS
+`sudo grep maint-status /var/ossec/logs/ossec.log | tail -2` shows
+`Analyzing file: '/var/log/maint-status.jsonl'`.
+
+It ships the nightly status line, `dpkg.log` (a default localfile, for
+#config-files), `fail2ban.log`
+([`fail2ban-agent.localfile.xml`](../wazuh-home/fail2ban/fail2ban-agent.localfile.xml),
+appended the same way: every SSH ban posts to #fail2ban; tested
+2026-11-29 from a VPN with three logins as a non-existent user) and the
+stock checks (SCA, rootcheck). Still to add: nginx and the CrowdSec
+bouncer.
+
+Upgrades come from the manager like for every agent
+([`../wazuh-home/UPGRADE.md`](../wazuh-home/UPGRADE.md)).
 
 ---
 
@@ -1163,7 +1264,7 @@ config-management push.
   [`scripts/root_crontab.txt`](scripts/root_crontab.txt): nightly
   apt cycle + reboot only when needed, see "Automated maintenance + log
   fetcher" above for deploy procedure + the `fetcher` user setup
-- [`../squid/`](../squid/): for comparison, the outbound-side
+- [`../dmz-gw/squid/`](../dmz-gw/squid/): for comparison, the outbound-side
   proxy in the same stack (Squid for Vault VM egress, running on
   the LAN Pi-hole VM)
 - [`../wazuh-home/`](../wazuh-home/): same convention for the

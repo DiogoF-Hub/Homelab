@@ -45,7 +45,7 @@ The Discord side lives in [`../integrations/`](../integrations/): the `100700,10
    | Applications | `filter (filterlog)` only |
    | Levels | nothing selected (= all) |
    | Facilities | nothing selected (= all) |
-   | Hostname | `192.168.173.10` (wazuh-home) |
+   | Hostname | `192.168.30.2` (wazuh-home) |
    | Port | `514` |
    | RFC5424 | **unchecked** (the classic format is the one Wazuh's syslog parser reads) |
    | Description | `wazuh-home` |
@@ -62,13 +62,13 @@ sudo mkdir -p /var/log/opnsense
 sudo nano /etc/rsyslog.d/10-opnsense.conf      # paste rsyslog-opnsense.conf
 sudo nano /etc/logrotate.d/opnsense            # paste logrotate-opnsense
 sudo rsyslogd -N1 && sudo systemctl restart rsyslog
-sudo ss -ulpn | grep ':514'                    # rsyslogd on 192.168.173.10
+sudo ss -ulpn | grep ':514'                    # rsyslogd on 192.168.30.2
 ```
 
-The config only accepts packets from `192.168.173.1` (OPNsense's LAN address; `ip route | grep default` on wazuh-home shows it). If yours differs, change it in `10-opnsense.conf`. If `ufw` is active on wazuh-home:
+The config only accepts packets from `192.168.30.1` (OPNsense's address in wazuh-home's VLAN 30, the source it sends from; `ip route | grep default` on wazuh-home shows it). If yours differs, change it in `10-opnsense.conf`. If `ufw` is active on wazuh-home:
 
 ```bash
-sudo ufw allow from 192.168.173.1 to any port 514 proto udp
+sudo ufw allow from 192.168.30.1 to any port 514 proto udp
 ```
 
 Port 514 must belong to rsyslog, so the manager's `ossec.conf` must **not** have a `<remote>` block with `<connection>syslog</connection>`.

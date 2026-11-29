@@ -1,0 +1,14 @@
+/var/log/suricata/*.log /var/log/suricata/*.json {
+    daily
+    rotate 14
+    dateext
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root evebox
+    sharedscripts
+    postrotate
+        suricatasc -c reopen-log-files >/dev/null 2>&1 || kill -HUP "$(cat /run/suricata.pid 2>/dev/null)" 2>/dev/null || true
+    endscript
+}

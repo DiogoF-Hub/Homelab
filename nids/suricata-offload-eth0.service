@@ -1,0 +1,12 @@
+[Unit]
+Description=Disable NIC offload on eth0 (Suricata capture)
+After=NetworkManager.service
+Before=suricata.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/sbin/ethtool -K eth0 gro off lro off tso off gso off rxvlan off txvlan off || true'
+
+[Install]
+WantedBy=multi-user.target

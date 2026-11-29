@@ -1,7 +1,7 @@
 # Pi-hole allowlist for the Vaultwarden VM
 #
 # Source of truth for what domains the Vault VM is allowed to resolve.
-# Mirrors squid/vault_domains_allow_proxy.txt (Squid HTTP/HTTPS
+# Mirrors dmz-gw/squid/vault_domains_allow_proxy.txt (Squid HTTP/HTTPS
 # allowlist) in a Pi-hole-compatible format.
 #
 # DEPLOY (three steps, all group-scoped to vaultwarden-vm):
@@ -45,7 +45,7 @@
 #   - Apex regex entries (step 2): add/remove via UI by hand. The list
 #     below is the source of truth, refer to it when adding new ones.
 #   - When you add a new outbound destination, mirror it in
-#     squid/vault_domains_allow_proxy.txt as well.
+#     dmz-gw/squid/vault_domains_allow_proxy.txt as well.
 #
 # Future improvement: a generator that emits BOTH this file (with
 # apex entries enumerated as exact subdomains, or pushed directly to
@@ -132,14 +132,14 @@ test.example.com
 #   (^|\.)debian\.pool\.ntp\.org$        # Debian NTP pool (0./1./2./3.)
 #   (^|\.)lencr\.org$                    # Let's Encrypt OCSP + issuer chain (r10/r11/e5/e6/x1/x2)
 #   (^|\.)argotunnel\.com$               # Cloudflared tunnel (region1./region2./protocol-v2./update./cfd-features./_v2-origintunneld._tcp/...)
-#   (^|\.)r2\.cloudflarestorage\.com$    # Cloudflare R2 bucket-prefix subdomains
+#   (^|\.)r2\.cloudflarestorage\.com$    # Cloudflare R2 bucket-prefix subdomains (not on dmz-gw since 2026-11-25: unused, anyone can create a bucket)
 #   (^|\.)bunkerity\.com$                # BunkerWeb assets / blacklist feeds (apex + subs)
 #   (^|\.)bunkerweb\.io$                 # BunkerWeb update + telemetry (apex + subs)
 #   (^|\.)db-ip\.com$                    # DB-IP MMDB (apex + download.)
 #   (^|\.)dnsbl\.dronebl\.org$           # BunkerWeb DNSBL plugin (DroneBL); reversed-IP becomes a subdomain
 #   (^|\.)bl\.blocklist\.de$             # BunkerWeb DNSBL plugin (blocklist.de); reversed-IP becomes a subdomain
 #   (^|\.)crowdsec\.net$                 # CrowdSec hub + console + community blocklist
-#   (^|\.)cloudfront\.net$               # AWS CloudFront-hosted content (random subdomains)
+#   (^|\.)cloudfront\.net$               # AWS CloudFront-hosted content (random subdomains) (not on dmz-gw since 2026-11-25: unused, anyone can create a distribution)
 #   (^|\.)mailjet\.com$                  # Mailjet SMTP (in-v3.mailjet.com primary, also in.mailjet.com etc. during connection setup)
 #   (^|\.)in-addr\.arpa$                 # IPv4 reverse DNS (libc rDNS on every connect); broad but rDNS is informational only
 #   (^|\.)ip6\.arpa$                     # IPv6 reverse DNS (same)

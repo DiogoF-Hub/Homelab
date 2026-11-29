@@ -1,0 +1,33 @@
+# dmzgw-shutdown.service: `podman-compose down` the dmz-gw stack on every
+# shutdown or reboot of dmz-gw, before poduser's systemd manager, which
+# owns the container scopes, is stopped. Same unit as the Vault VM's
+# vault-shutdown.service (see its header for how it works), only the
+# compose dir differs. The containers start from poduser's @reboot cron
+# (start-containers.sh).
+#
+# Install (as root): copy to /etc/systemd/system/dmzgw-shutdown.service,
+# replace all three @PODUSER_UID@ with `id -u poduser`, then
+#   systemctl daemon-reload
+#   systemctl enable --now dmzgw-shutdown.service
+#
+# Stopping or restarting this unit by hand runs ExecStop too, which takes
+# Pi-hole down. Bring it back with start-containers.sh as poduser.
+
+[Unit]
+Description=Stop the dmz-gw podman stack (Pi-hole + dnsproxy) before shutdown
+After=user@@PODUSER_UID@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=poduser
+WorkingDirectory=/home/poduser/dmzgw
+Environment=XDG_RUNTIME_DIR=/run/user/@PODUSER_UID@
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/@PODUSER_UID@/bus
+ExecStart=/bin/true
+ExecStop=/usr/bin/podman-compose down
+# Pi-hole gets 30 s to close its database (stop_grace_period in the compose).
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

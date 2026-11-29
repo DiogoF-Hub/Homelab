@@ -1,8 +1,8 @@
 # Pi-hole Setup
 
-This folder contains my **Docker-based Pi-hole configuration and automation scripts**, running on a dedicated **Debian 13 VM in Proxmox** on the LAN.
+This folder contains my **Docker-based Pi-hole configuration and automation scripts**, running on a dedicated **Debian 13 VM in Proxmox**, alone in its own VLAN (VLAN 25, `192.168.25.2` since 2026-11-28), serving the LAN and the other internal VLANs.
 
-Until October 2026 this was an Ubuntu Server VM, and Squid ran on a second Ubuntu VM (`proxy-home`). Both were merged into this one Debian 13 VM to save RAM on the Proxmox host; the Pi-hole configuration in this folder carried over unchanged.
+Until October 2026 this was an Ubuntu Server VM, and Squid ran on a second Ubuntu VM (`proxy-home`). Both were merged into this one Debian 13 VM to save RAM on the Proxmox host; the Pi-hole configuration in this folder carried over unchanged. On 2026-11-28 Squid and the Vault VM's DNS moved off this VM to the dedicated `dmz-gw` VM (see below), so this is a plain Pi-hole again.
 
 It is a **two-container stack**, not just Pi-hole:
 
@@ -11,7 +11,7 @@ It is a **two-container stack**, not just Pi-hole:
 
 Both run with `network_mode: host`, so nothing leaves the box as plaintext DNS except the two bootstrap lookups that resolve the DoH endpoint itself.
 
-This Pi-hole is also the **DNS chokepoint for the Vaultwarden VM** (see [`../Vaultwarden/README.md`](../Vaultwarden/README.md)), with every query from that VM shipped into Wazuh as an alert. The same VM also runs **Squid**, the Vault VM's HTTP/HTTPS egress chokepoint (config in [`../Vaultwarden/squid/`](../Vaultwarden/squid/)), plus the Wazuh agent and the DNS sidecar from [`../Vaultwarden/wazuh-home/`](../Vaultwarden/wazuh-home/).
+Until 2026-11-28 this Pi-hole was also the **DNS chokepoint for the Vaultwarden VM**, and the same VM ran **Squid**, its HTTP/HTTPS egress chokepoint, plus the DNS sidecar that ships every Vault VM query into Wazuh. All three moved to the `dmz-gw` VM, a second Pi-hole in its own VLAN that only serves the Vault VM (see [`../Vaultwarden/dmz-gw/README.md`](../Vaultwarden/dmz-gw/README.md)), so the Vault VM has no path to the LAN at all. This VM keeps its own Wazuh agent (`pihole-home`): fail2ban, `dpkg.log` and the nightly report.
 
 Everything here is public for transparency and to help others learn, but you **must adapt the configuration to your own environment** before using it. The IPs, hostnames, and tailnet name in `docker-compose.yml` are **example values**.
 
@@ -31,6 +31,7 @@ PiHole/
 ├── start-containers.sh       # @reboot bring-up, also what deploys freshly pulled images
 ├── pihole-shutdown.service   # systemd hook: `docker compose down` on every shutdown/reboot
 ├── root_crontab.txt          # The two root crontab entries
+├── host-hardening/           # The VM's own hardening files, as deployed (see Host hardening)
 └── README.md                 # This documentation
 ```
 
@@ -41,18 +42,17 @@ Two paths live on the **host**, not in the repo, and both have to exist:
 | `/home/pi/pihole/` | Where the compose stack and `start-containers.sh` are deployed. Hardcoded in both scripts, so don't move it. |
 | `/root/pihole/main.sh` | Where `main.sh` is deployed (root-owned, mode 700): root's cron runs it, and it holds no secrets but runs apt and reboots, so it lives with root like the other hosts' nightly scripts (`/root/wazuh/main.sh`, `/root/vps/main.sh`). |
 | `/home/pi/pihole/data/etc-pihole/` | Bind mount for `/etc/pihole` (gravity DB, FTL DB, TLS cert). **Create it before the first `up`.** |
-| `/mnt/truenas-logs/pihole/` | TrueNAS NFS mount where `main.sh` writes its logs. If it isn't mounted, the logs go nowhere useful. |
+| `/srv/logs/` | Where `main.sh` writes its three logs (`system/`, `docker/`, `gravity/`), world-readable. TrueNAS pulls them every night as the SFTP-only `fetcher` user; the VM mounts nothing. |
 
 ---
 
 ## 🌐 DNS Flow
 
 ```
-LAN clients ─────────────────────┐
-Vaultwarden VM ──────────────────┤
-                                 ├──> Pi-hole :53
+LAN + internal VLANs ────────────┐
+                                 ├──> Pi-hole :53  (192.168.25.2)
 guest wifi ──> OPNsense Unbound ─┘        │  blocking, local records, query log
-               (192.168.173.1)            │
+               (guest VLAN gateway)       │
                                           │  upstream = 127.0.0.1#5335
                                           ▼
                                      dnsproxy :5335  (loopback only)
@@ -62,7 +62,7 @@ guest wifi ──> OPNsense Unbound ─┘        │  blocking, local records, 
                           https://family.cloudflare-dns.com/dns-query
 ```
 
-Most clients point **straight at Pi-hole**. The guest wifi is the exception: those devices resolve through OPNsense Unbound, which forwards to Pi-hole. That one indirect path is what drives the rate-limiting choice further down.
+Most clients point **straight at Pi-hole** (each VLAN's DHCP hands out `192.168.25.2`). The guest wifi is the exception: those devices resolve through OPNsense Unbound, which forwards to Pi-hole. That one indirect path is what drives the rate-limiting choice further down.
 
 `1.1.1.1` / `1.0.0.1` appear in the compose as **bootstrap only**. They resolve the hostname `family.cloudflare-dns.com` at startup, they are not used to answer client queries. Actual resolution is Cloudflare **Family** (malware + adult filtering), encrypted end to end.
 
@@ -120,7 +120,7 @@ Everything is configured through `FTLCONF_*` environment variables rather than t
 
 The `dns_hosts` array also **sinkholes wpad** (`0.0.0.0` / `::` for `wpad` and `wpad.localdomain`). That's generic hardening, keep it: it stops a hostile network from serving a Web Proxy Auto-Discovery PAC file that would silently reroute traffic.
 
-`revServers` covers the two local `/24`s, both pointed back at OPNsense because it's also the DHCP server and therefore the only thing that knows the lease-to-name mapping, plus the Tailscale CGNAT range `100.64.0.0/10` pointed at MagicDNS on `100.100.100.100`.
+`revServers` covers the local `/24`s (one line per VLAN), all pointed back at OPNsense because it's also the DHCP server and therefore the only thing that knows the lease-to-name mapping (on the real VM: Unbound on the Pi-hole VLAN's gateway, `192.168.25.1`), plus the Tailscale CGNAT range `100.64.0.0/10` pointed at MagicDNS on `100.100.100.100`.
 
 #### Privacy / noise
 
@@ -147,16 +147,18 @@ Disabling it is the blunt fix. If nothing in your network reaches Pi-hole throug
 
 #### Reachability
 
-`FTLCONF_dns_listeningMode: 'all'`, `FTLCONF_dns_reply_host_IPv4`, and `FTLCONF_dns_reply_host_force4` are the three that make `pi.hole` resolve reliably over **Tailscale**, together with `network_mode: host`. Without them the interface name resolves inconsistently depending on which interface the query came in on.
+`FTLCONF_dns_listeningMode: 'all'` with `network_mode: host` makes Pi-hole answer on every interface, LAN and Tailscale. `FTLCONF_dns_reply_host_force4: 'false'` (no fixed `FTLCONF_dns_reply_host_IPv4`) makes `pi.hole` resolve to the address of the interface the query came in on: the LAN address on the LAN, the Pi-hole's own Tailscale address (100.x) over Tailscale.
 
-(`FTLCONF_dns_reply_host_IPv4` is spelled with the canonical capitalization from `pihole.toml`. FTL's env lookup is case-insensitive after the `FTLCONF_` prefix, so `_ipv4` works too, but matching the canonical form is the better habit.)
+Forcing the LAN address used to work while Proxmox was the Tailscale subnet router, because Proxmox rewrote the source address of tailnet traffic. With OPNsense as the subnet router (no source rewrite), a tailnet device reaching `pi.hole` on the LAN address gets its reply from the Pi-hole VM through `tailscale0` (the VM runs Tailscale itself) instead of back through OPNsense, and the connection hangs. Answering with the Tailscale address keeps the whole connection on Tailscale.
+
+After changing any `FTLCONF_*` value, apply it with `docker compose up -d`: `docker compose restart` keeps the old environment.
 
 #### Other
 
 | Variable | Purpose |
 | -------- | ------- |
 | `TZ` | `Europe/Luxembourg`, so the query log timestamps make sense. |
-| `FTLCONF_ntp_sync_server` | Pi-hole syncs time from OPNsense rather than `pool.ntp.org`. |
+| `FTLCONF_ntp_ipv4_active`, `FTLCONF_ntp_ipv6_active`, `FTLCONF_ntp_sync_active` | All `false`: no NTP server on 123 and FTL leaves the clock alone. The router serves NTP to the LAN, and the host keeps its own time with `systemd-timesyncd`. |
 | `FTLCONF_dns_upstreams` | `127.0.0.1#5335`, the dnsproxy listener. |
 | `FTLCONF_webserver_port` | `443s`. HTTPS only, no port 80 listener. Note there's no `o` (optional) flag, so failing to bind 443 is a hard startup error rather than something FTL shrugs off. |
 
@@ -164,7 +166,6 @@ Disabling it is the blunt fix. If nothing in your network reaches Pi-hole throug
 
 | Capability | Why |
 | ---------- | --- |
-| `SYS_TIME` | Lets FTL set system time as an NTP client. |
 | `CHOWN` | Fixes ownership on `/etc/pihole` at startup. |
 | `NET_BIND_SERVICE` | Binds privileged ports 53 and 443. |
 | `SYS_NICE` | Raises FTL scheduling priority. |
@@ -175,7 +176,6 @@ There is **no `ports:` block**. `network_mode: host` means the containers bind h
 
 * **53** tcp+udp, DNS
 * **443** tcp, web interface
-* **123** udp, NTP
 * **5335** tcp+udp on loopback, dnsproxy
 
 Because of that, the VM must have nothing else on 53 or 443, or the Pi-hole container will fail to bind. Debian 13 doesn't run `systemd-resolved`, so 53 is free out of the box; on distros that do (Ubuntu), **disable its stub listener** before the first `up`.
@@ -199,30 +199,31 @@ Because of that, the VM must have nothing else on 53 or 443, or the Pi-hole cont
 
 | Script | Purpose |
 | ------ | ------- |
-| **`start-containers.sh`** | `docker compose up -d --force-recreate` from `/home/pi/pihole`. Runs `@reboot` via root cron, and `main.sh` calls it directly when no reboot is needed. The `--force-recreate` is what actually **deploys the images `main.sh` pulled**, so it's the second half of the update cycle, not just a boot script. |
+| **`start-containers.sh`** | Waits for the network (default route, a nameserver in resolv.conf, DNS resolving; up to 60 s each, like the Vault VM's script), then `docker compose up -d --force-recreate` from `/home/pi/pihole`. Runs `@reboot` via root cron, and `main.sh` calls it directly when no reboot is needed. The `--force-recreate` is what actually **deploys the images `main.sh` pulled**, so it's the second half of the update cycle, not just a boot script. |
 | **`main.sh`** | Nightly maintenance, deployed as `/root/pihole/main.sh`, run by root cron at **04:15**. |
 | **`pihole-shutdown.service`** | systemd unit, installed to `/etc/systemd/system/`. Runs `docker compose down` from `/home/pi/pihole` on every shutdown or reboot (the Proxmox Shutdown button, `sudo reboot`, `main.sh`'s reboot), before `docker.service` stops. Step 6 below. |
 
 ### What `main.sh` actually does
 
-1. **Gravity update**: `docker compose exec pihole pihole -g`
-2. **Stop the stack**: `docker compose down`, then polls up to 30s for every service to actually be stopped
-3. **Image update**: for each service, compares local vs pulled image ID, pulls with 3 retries, `docker rmi -f` on the superseded image. It **does not bring the stack back up.**
-4. **System update**: `dpkg --configure -a`, `apt-get update`, `openssh-server` upgraded with `UCF_FORCE_CONFFOLD=1` (keeps existing config), `upgrade`, `full-upgrade` (all with `--force-confdef --force-confold`, so an edited config like `squid.conf` is kept instead of stalling on dpkg's prompt; the new default lands as `<file>.dpkg-dist`; held packages such as `wazuh-agent` are skipped), `autoremove --purge`, `clean`
-5. **Reboot only if needed**: when a package wrote `/var/run/reboot-required`, or `needrestart -b -k` reports that a newer kernel is installed than the one running (`NEEDRESTART-KSTA` 2 or 3), it reboots and `start-containers.sh` brings the stack back `@reboot`. Otherwise it runs `start-containers.sh` itself straight away.
+0. **Checks first**: root, a script lock (no two runs at once), and waits up to 5 min for the apt/dpkg lock.
+1. **Gravity update**: `docker compose exec pihole pihole -g`, while Pi-hole runs. If it fails, the run carries on (the report shows `degraded` and `gravity=failed`): stale blocklists are no reason to skip the security updates.
+2. **Image pull, stack still running**: first `docker image prune -f` removes the images the previous run replaced, then for each service (read from `docker compose config --format json` with Python, not `awk` on the YAML, which can pick another service's image through a nested `depends_on` key) it compares the local vs pulled image ID (3 pull retries) and records the old → new version from the image labels for the report. Pulling doesn't touch the running containers, so DNS keeps working here; the new images only go live when the containers are recreated in step 5.
+3. **Stop the stack, only for the system update**: `docker compose down`, then polls up to 30s for every service to actually be stopped. Stopped on purpose: if the docker packages get upgraded while containers run, they get killed mid-run. If they don't stop in time, the system update is skipped and the stack is started again.
+4. **System update**: `dpkg --configure -a`, `apt-get update`, `openssh-server` upgraded with `UCF_FORCE_CONFFOLD=1` (keeps existing config), `full-upgrade` (with `--force-confdef --force-confold`, so an edited config like `sshd_config` is kept instead of stalling on dpkg's prompt; the new default lands as `<file>.dpkg-dist`; held packages such as `wazuh-agent` are skipped; the `wazuh-agent` hold is set again first if a remote agent upgrade from wazuh-home dropped it), `autoremove --purge`, `clean`. If `apt-get update` fails, the upgrades are skipped but the stack still comes back.
+5. **Reboot only if needed**: when a package wrote `/var/run/reboot-required`, or `needrestart -b -k` reports that a newer kernel is installed than the one running (`NEEDRESTART-KSTA` 2 or 3), it reboots and `start-containers.sh` brings the stack back `@reboot`, on the new images. Otherwise it runs `start-containers.sh` itself straight away.
 
-The kernel check matters on Debian: `/var/run/reboot-required` is an Ubuntu habit, and on Debian a kernel update doesn't reliably write it, so the flag alone would skip reboots after kernel updates. **Install `needrestart`** (`sudo apt install needrestart`) for that check. It also restarts, right after each apt run, any service still running an old library (sshd, squid, ...; `NEEDRESTART_MODE=a`, no prompt), which is what makes skipping the reboot safe. Without it the script falls back to the flag file only.
+The kernel check matters on Debian: `/var/run/reboot-required` is an Ubuntu habit, and on Debian a kernel update doesn't reliably write it, so the flag alone would skip reboots after kernel updates. **Install `needrestart`** (`sudo apt install needrestart`) for that check. It also restarts, right after each apt run, any service still running an old library (sshd, fail2ban, ...; `NEEDRESTART_MODE=a`, no prompt), which is what makes skipping the reboot safe. Without it the script falls back to the flag file only.
 
-> ⚠️ **DNS is down from step 2 until the stack is back up** (end of the script, or after the reboot). Have a second resolver configured on your clients or DHCP. The VM itself resolves through `1.1.1.3` (see `/etc/resolv.conf` under Deployment Steps), so it can still update while Pi-hole is down.
+> ⚠️ **DNS is down from step 3 until the stack is back up** (end of the script, or after the reboot): only for the system update, the gravity update and the image pulls happen while Pi-hole answers. Have a second resolver configured on your clients or DHCP. The VM itself resolves through public resolvers (see `/etc/resolv.conf` under Deployment Steps), so it can still update while Pi-hole is down. Hosts whose alerts must never wait on the Pi-hole (`wazuh-home`, dmz-gw) don't use it at all.
 
-6. **Report**: one JSON status line in `/var/log/maint-status.jsonl` (ok / degraded / fail, what failed, apt packages, images updated (on Discord, each with a link to its release notes: `docker-pi-hole` for `pihole`, `dnsproxy` for `dnsproxy`), reboot or containers restarted, held packages with a newer version). The Wazuh agent ships it and Discord gets the nightly report in **#maintenance of the Pi-Hole category**: 🟢 ok, 🔵 ok with an updated image, 🟠 degraded, 🔴 fail, with an @ on anything but a plain 🟢. If the script stops early (gravity fails, the containers don't stop), an EXIT trap still writes a `fail` line saying where. Setup on the Wazuh side: [`../Vaultwarden/wazuh-home/README.md`](../Vaultwarden/wazuh-home/README.md), "Maintenance report of the other hosts".
+6. **Report**: one JSON status line in `/var/log/maint-status.jsonl` (ok / degraded / fail, what failed, apt packages, images updated (on Discord, each with a link to its release notes: `docker-pi-hole` for `pihole`, `dnsproxy` for `dnsproxy`), reboot or containers restarted, held packages with a newer version). The Wazuh agent ships it and Discord gets the nightly report in **#maintenance of the Pi-Hole category**: 🟢 ok, 🔵 ok with an updated image, 🟠 degraded, 🔴 fail, with an @ on anything but a plain 🟢. If the script stops early (apt lock held, the containers don't stop), an EXIT trap still writes a `fail` line saying where. Setup on the Wazuh side: [`../Vaultwarden/wazuh-home/README.md`](../Vaultwarden/wazuh-home/README.md), "Maintenance report of the other hosts".
 
 Logs, each with 30-day retention pruning:
 
 ```
-/mnt/truenas-logs/pihole/gravity/gravity-update-YYYY-MM-DD.log
-/mnt/truenas-logs/pihole/docker/update-YYYY-MM-DD.log
-/mnt/truenas-logs/pihole/system/system-autoupdate-YYYY-MM-DD.log
+/srv/logs/gravity/gravity-update-YYYY-MM-DD.log
+/srv/logs/docker/update-YYYY-MM-DD.log
+/srv/logs/system/system-autoupdate-YYYY-MM-DD.log
 ```
 
 `root_crontab.txt`:
@@ -232,7 +233,7 @@ Logs, each with 30-day retention pruning:
 15 4 * * * /bin/bash -lc '/root/pihole/main.sh' > /dev/null 2>&1
 ```
 
-Same cron line format as the other hosts' nightly scripts (wazuh-home 03:30, Pi-hole 04:15, VPS 05:00, Vault VM 05:35); the file's header has the full order.
+Same cron line format as the other hosts' nightly scripts (wazuh-home 03:30, Pi-hole 04:15, dmz-gw 04:30, VPS 05:00, Vault VM 05:35); the file's header has the full order.
 
 Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot` with no `sudo`, so it fails as a normal user.
 
@@ -246,22 +247,19 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
    sudo mkdir -p /home/pi/pihole/data/etc-pihole
    ```
 
-   Make sure nothing holds port 53 or 443 (see Ports above). Mount `/mnt/truenas-logs` (or edit `LOG_DIR` in `main.sh`).
+   Make sure nothing holds port 53 or 443 (see Ports above). Logs go to `/srv/logs` (edit `LOG_DIR` in `main.sh` to change it).
 
-   Point the **VM's own resolver** at a public one, not at its own Pi-hole, so the host (apt, Docker pulls, Squid, the Wazuh agent) keeps resolving while the container is down or restarting:
+   The **VM's own resolvers** are public ones, not its own Pi-hole, so the host (apt, Docker pulls, the Wazuh agent) keeps resolving while the container is down or restarting. They come from DHCP: the VM's static mapping in OPNsense (VLAN 25) hands out Quad9 (`9.9.9.9`) and Cloudflare (`1.1.1.3`), and dhcpcd writes them into `/etc/resolv.conf`. Check:
 
-   ```
-   # /etc/resolv.conf
-   nameserver 1.1.1.3
-   options edns0 trust-ad
-   search localdomain
+   ```bash
+   cat /etc/resolv.conf     # nameserver 9.9.9.9 and 1.1.1.3, "Generated by dhcpcd"
    ```
 
-   The VM gets its IP by DHCP (static mapping in OPNsense), so also add `nohook resolv.conf` to `/etc/dhcpcd.conf`, otherwise dhcpcd rewrites the file with the DHCP-provided DNS. Add `nohook` **first** and restart dhcpcd (or reboot) before writing `resolv.conf`: dhcpcd only reads its config at start, so a copy that was already running still rewrites the file at the next shutdown, leaving it with no nameserver (it happened to `wazuh-home` on 2026-10-17). Verify after a reboot that the file still has these three lines.
+   Until 2026-11-29 the file was pinned by hand to `1.1.1.3`, with `nohook resolv.conf` in `/etc/dhcpcd.conf` so DHCP couldn't rewrite it. That line is now commented out (`#nohook resolv.conf`), so the DHCP mapping is the one place to change. dhcpcd only reads its config at start: after editing `/etc/dhcpcd.conf`, reboot (or restart dhcpcd) and check the file again.
 
 2. **Adapt `docker-compose.yml` to your network**
 
-   At minimum: `FTLCONF_dns_hosts`, `FTLCONF_dns_revServers`, `FTLCONF_dns_reply_host_IPv4`, `FTLCONF_ntp_sync_server`, and `TZ`. The shipped values are examples from my LAN.
+   At minimum: `FTLCONF_dns_hosts`, `FTLCONF_dns_revServers` and `TZ`. The shipped values are examples from my LAN.
 
 3. **Set your password**
 
@@ -330,6 +328,39 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
 
 ---
 
+## 🧱 Host hardening
+
+The same set as the Vault VM, wazuh-home and dmz-gw. Every file this VM uses has its own copy in [`host-hardening/`](host-hardening/), as deployed:
+
+| Machine path | Repo copy | What |
+| ------------ | --------- | ---- |
+| `/etc/ssh/sshd_config` | [`sshd_config-pihole`](host-hardening/sshd_config-pihole) | the Vault VM's file with `AllowUsers pi fetcher`: port 2222, keys only, no root login, SHA-2 MACs, no forwarding, `UsePAM yes`, `fetcher` SFTP-only |
+| `/etc/fail2ban/jail.local` | [`jail-pihole.local`](host-hardening/jail-pihole.local) | `sshd` jail on the real port (2222) |
+| `/etc/modprobe.d/` (five files) | `disable-algif.conf`, `dirtyfrag.conf`, `pintheft.conf`, `disable-sctp.conf`, `attack-surface.conf` | unused kernel modules blocked (80 `install` lines), then `sudo update-initramfs -u`; the four per-vulnerability files are deployed plain (their comments are repo-only), `attack-surface.conf` as the full file |
+| `/etc/sysctl.d/90-attack-surface.conf` | [`sysctl-pihole.conf`](host-hardening/sysctl-pihole.conf) | io_uring off |
+| `/etc/sudoers.d/50-hardening` | [`sudoers-hardening`](host-hardening/sudoers-hardening) | sudo's own log in `/var/log/sudo.log`, password valid 5 minutes (installed through `visudo -cf` on a temp copy, mode 0440) |
+| `/etc/logrotate.d/sudo-log` | [`logrotate-sudo-log`](host-hardening/logrotate-sudo-log) | rotates `sudo.log` monthly, 12 kept |
+
+Also: `/dev/shm` mounted `noexec,nosuid,nodev` (fstab line `tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0`, the installer's cdrom line commented out), `libpam-tmpdir`, `debsums`, `debsecan` installed (debsecan pulls in exim4, local delivery only), and `avahi-daemon` removed (mDNS has no job on a DNS server).
+
+`fetcher` (no password, not in the `users` group, key line `from="<truenas-ip>",restrict`, SFTP-only): TrueNAS pulls this VM's nightly logs from `/srv/logs` with it.
+
+UFW, default deny in:
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 2222/tcp comment 'SSH'
+sudo ufw allow 53 comment 'DNS'
+sudo ufw allow 443/tcp comment 'Pi-hole web UI'
+sudo ufw allow 41641/udp comment 'Tailscale direct'
+sudo ufw --force enable
+```
+
+The kernel log shows `UFW BLOCK` lines from devices that answer UPnP discovery (a smart TV here): Tailscale on this VM looks for a UPnP router, the answers come back to a port UFW can't link to that multicast query, and they're dropped. Harmless.
+
+---
+
 ## 🔒 Security Features
 
 * **Encrypted upstream.** All resolution goes out over DoH to Cloudflare Family. No plaintext DNS leaves the box apart from the two bootstrap lookups.
@@ -343,13 +374,12 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
 Honest caveats:
 
 * **Rate limiting is off** (see above), because the guest network reaches Pi-hole through OPNsense Unbound and would otherwise trip the per-IP limit as one oversized client.
-* **Nightly DNS outage** during the maintenance window. The reboot also takes Squid down for a minute, so keep the Vault VM's own nightly run (which needs Squid) at a different time.
+* **Nightly DNS outage** during the maintenance window, for the LAN only (the Vault VM resolves through dmz-gw).
 * **`.env` is tracked in git.** Keep the committed value empty.
 
 ---
 
 ## 🔗 Related
 
-* [`../Vaultwarden/README.md`](../Vaultwarden/README.md), the Vault VM uses this Pi-hole as its only DNS path, with a group-scoped allowlist (`vault_domains_allow_dns.txt`) and full per-query Wazuh visibility
-* [`../Vaultwarden/squid/`](../Vaultwarden/squid/), the Squid config and allowlist that run on this same VM (the Vault VM's HTTP/HTTPS egress, open to the Vault VM only)
+* [`../Vaultwarden/dmz-gw/README.md`](../Vaultwarden/dmz-gw/README.md), the Vault VM's own Pi-hole + Squid in its own VLAN (allowlist `vault_domains_allow_dns.txt`, full per-query Wazuh visibility), which took over that role from this VM on 2026-11-28
 * [`../HTTPS Generator/README.md`](../HTTPS%20Generator/README.md), for issuing an internal-CA cert for the web interface

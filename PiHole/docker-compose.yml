@@ -74,17 +74,24 @@ services:
       FTLCONF_dns_rateLimit_count: '0'
       FTLCONF_dns_rateLimit_interval: '0'
 
-      # These three make pi.hole resolve reliably over Tailscale,
-      # together with network_mode: host
+      # pi.hole answers with the address of the interface the query came in
+      # on: the LAN address on the LAN, the Pi-hole's own Tailscale address
+      # over Tailscale. Forcing the LAN address broke remote access: the VM
+      # runs Tailscale itself, so its replies to tailnet devices left through
+      # tailscale0 instead of back through OPNsense and the connection hung.
+      # listeningMode 'all' + network_mode: host answer on every interface.
       FTLCONF_dns_listeningMode: 'all'
-      FTLCONF_dns_reply_host_IPv4: '192.168.173.2'
-      FTLCONF_dns_reply_host_force4: 'true'
+      FTLCONF_dns_reply_host_force4: 'false'
 
       # Do not block iCloud Private Relay, avoids the persistent dashboard warning
       FTLCONF_dns_specialDomains_iCloudPrivateRelay: 'false'
 
-      # OPNsense NTP server
-      FTLCONF_ntp_sync_server: '192.168.173.1'
+      # No NTP: the router is the network's time server and the host keeps
+      # its own clock with systemd-timesyncd. Otherwise FTL answers NTP on 123
+      # and also sets the host's clock.
+      FTLCONF_ntp_ipv4_active: 'false'
+      FTLCONF_ntp_ipv6_active: 'false'
+      FTLCONF_ntp_sync_active: 'false'
 
       # adguard/dnsproxy listener, loopback only
       FTLCONF_dns_upstreams: '127.0.0.1#5335'
@@ -94,10 +101,12 @@ services:
     volumes:
       - /home/pi/pihole/data/etc-pihole:/etc/pihole
     cap_add:
-      - SYS_TIME          # lets FTL set system time as NTP client
       - CHOWN             # fixes ownership on /etc/pihole at startup
       - NET_BIND_SERVICE  # binds privileged ports 53 and 443
       - SYS_NICE          # raises FTL scheduling priority
     depends_on:
       - dnsproxy
+    # Pi-hole writes its query database on exit; Docker's default 10 s
+    # stop timeout is tight for that, 30 s leaves room
+    stop_grace_period: 30s
     restart: unless-stopped

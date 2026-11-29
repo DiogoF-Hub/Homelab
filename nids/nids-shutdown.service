@@ -1,0 +1,3 @@
+# nids-shutdown.service: TODO, placeholder so it isn't forgotten (2026-11-22).
+# Goal: stop Suricata (and anything else that writes logs on the Pi) cleanly and in order on every shutdown or reboot, like pihole-shutdown.service and vault-shutdown.service do on their VMs.
+# To decide first: which services run on the Pi, what must stop in which order, and whether a plain systemd ordering drop-in (like wazuh-home's after-indexer.conf) is enough instead of a unit.

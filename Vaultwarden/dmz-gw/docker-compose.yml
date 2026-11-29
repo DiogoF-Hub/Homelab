@@ -1,0 +1,45 @@
+# dmz-gw (dmzgw-home): the Vault VM's DNS, rootless Podman as poduser in /home/poduser/dmzgw
+services:
+  dnsproxy:
+    image: docker.io/adguard/dnsproxy:latest
+    container_name: dnsproxy
+    network_mode: "host"
+    # 1. Forward queries to Quad9 over DoH, using plain IPs only to resolve the DoH hostname
+    command: >
+      -l 127.0.0.1
+      -p 5335
+      -u https://dns.quad9.net/dns-query
+      -b 9.9.9.9:53
+      -b 149.112.112.112:53
+      --cache
+    restart: unless-stopped
+
+  pihole:
+    image: docker.io/pihole/pihole:latest
+    container_name: pihole
+    network_mode: "host"
+    environment:
+      TZ: 'Europe/Luxembourg'
+      FTLCONF_webserver_api_password: ${FTLCONF_webserver_api_password}
+      # 1. Answer on every interface, UFW lets only the Vault VM reach port 53
+      FTLCONF_dns_listeningMode: 'all'
+      # 2. Answer the Vault VM's own name here (no conditional forwarding from this VLAN)
+      FTLCONF_dns_hosts: |-
+        192.168.50.3 vaultwarden-home vaultwarden-home.localdomain
+      # 3. No NTP: the host keeps its own time and a rootless container can't set the clock
+      FTLCONF_ntp_ipv4_active: 'false'
+      FTLCONF_ntp_ipv6_active: 'false'
+      FTLCONF_ntp_sync_active: 'false'
+      # 4. Send all Pi-hole queries to dnsproxy, which forwards them to Quad9
+      FTLCONF_dns_upstreams: '127.0.0.1#5335'
+      FTLCONF_webserver_port: '443s'
+    volumes:
+      - /home/poduser/dmzgw/pihole/etc-pihole:/etc/pihole
+    cap_add:
+      - CHOWN
+      - NET_BIND_SERVICE
+    depends_on:
+      - dnsproxy
+    # 5. 30 s to close the query database on stop (the default is 10 s)
+    stop_grace_period: 30s
+    restart: unless-stopped

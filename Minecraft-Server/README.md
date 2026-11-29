@@ -133,18 +133,17 @@ Then re-run the two `cp` lines above and `docker compose restart velocity veloci
 
 Append the contents of `vps-nginx-snippet.conf` to `/etc/nginx/streams.d/passthrough.conf` (alongside any existing 80 / 443 stream blocks).
 
-Widen the WireGuard `AllowedIPs` on the home peer so the VPS routes the Minecraft subnet through the tunnel. In `/etc/wireguard/wg0.conf`:
+Add the Minecraft VM's /32 to the WireGuard `AllowedIPs` on the home peer so the VPS routes it through the tunnel (one /32 per home host, never the whole VLAN; see `Vaultwarden/vps/wireguard/wg0.conf.template`). In `/etc/wireguard/wg0.conf`:
 
 ```
-AllowedIPs = 10.10.10.2/32, 192.168.50.0/24, 192.168.70.0/24
+AllowedIPs = 10.10.10.2/32, 192.168.50.3/32, 192.168.70.2/32, 192.168.30.2/32
 ```
 
 Apply:
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
-sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'
-sudo ip route add 192.168.70.0/24 dev wg0    # one-time; wg-quick installs this on future boots
+sudo systemctl restart wg-quick@wg0    # applies AllowedIPs and rebuilds the routes (the Vault site drops for a few seconds)
 sudo ufw allow 25565/tcp
 ```
 
