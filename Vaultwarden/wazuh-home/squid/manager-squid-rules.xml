@@ -1,0 +1,38 @@
+<!--
+  wazuh-home (manager): Squid requests that were NOT refused.
+
+  Append inside /var/ossec/etc/rules/local_rules.xml on the manager.
+  Validate + restart:
+      sudo /var/ossec/bin/wazuh-analysisd -t
+      sudo systemctl restart wazuh-manager
+
+  Why: Wazuh's built-in Squid rules (0275-squid_rules.xml) only raise
+  alerts for error codes (35002 and children: 4xx, 5xx, 6xx). Every
+  allowed request (TCP_TUNNEL/200, a plain HTTP 2xx/3xx, or an aborted
+  000) only matches the level 0 base rule 35000, so it never reaches
+  wazuh-alerts-* and lives just 30 days in wazuh-archives-* without any
+  rule.* fields. This rule lifts those lines to level 3, so every Vault VM
+  egress request is in the alerts index for 180 days and can be filtered
+  and graphed like any other alert.
+
+  One rule:
+    100800 (level 3): child of 35000, HTTP code 0xx-3xx (the error codes
+                      stay with the built-in 35002 chain, so TCP_DENIED/403
+                      still lands on 35005 and pings #squid).
+
+  The group is squid_allowed, not squid, on purpose: the Discord
+  <integration> hooks the squid group, and ~250 allowed requests a day
+  would each start the integrator for nothing. Dashboards and searches:
+  rule.groups:(squid or squid_allowed), or location:"/var/log/squid/access.log".
+
+  Test (wazuh-logtest, paste the line, expect phase 3 rule 100800 level 3;
+  keep the two spaces after the timestamp, the squid decoder needs them):
+      1795603853.598  90524 192.168.50.3 TCP_TUNNEL/200 4934 CONNECT api.crowdsec.net:443 - HIER_DIRECT/203.0.113.10 -
+-->
+<group name="squid_allowed,">
+  <rule id="100800" level="3">
+    <if_sid>35000</if_sid>
+    <id>^0|^1|^2|^3</id>
+    <description>Squid: $(srcip) to $(url) allowed (code $(id)).</description>
+  </rule>
+</group>

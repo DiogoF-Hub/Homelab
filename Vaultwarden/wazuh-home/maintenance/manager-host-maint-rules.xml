@@ -1,6 +1,6 @@
 <!--
   wazuh-home (manager): rules for the nightly maintenance report of the
-  other hosts (Pi-hole VM, wazuh-home itself, edge VPS). The Vault VM keeps
+  other hosts (Pi-hole VM, wazuh-home itself, edge VPS, Proxmox host). The Vault VM keeps
   its own, richer pipeline (manager-maint-rules.xml, 100500-100502).
 
   Append inside /var/ossec/etc/rules/local_rules.xml on the manager.
@@ -11,7 +11,8 @@
   Source: /var/log/maint-status.jsonl on each host, one JSON line per run
   written by that host's main.sh (localfile in host-maint.localfile.xml).
   The built-in JSON decoder extracts every field into data.*;
-  event_type=host_maint is the discriminator, role = pihole | wazuh | vps.
+  event_type=host_maint is the discriminator, role = pihole | wazuh | vps |
+  pve (pve carries mode=check: it never upgrades, only lists).
 
   Rule-ID block 100510-100512 (next to the Vault VM's maintenance block):
     100510 (level 0):  base, every host_maint line. Archived, no alert.

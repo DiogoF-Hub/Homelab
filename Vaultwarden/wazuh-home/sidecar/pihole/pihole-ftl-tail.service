@@ -1,6 +1,6 @@
 # systemd service unit for the Pi-hole FTL DB tail sidecar.
 #
-# Install on the Pi-hole VM (host, not inside the container):
+# Install on dmz-gw (host, not inside the container):
 #     sudo install -m 0755 pihole-ftl-tail.py /usr/local/sbin/pihole-ftl-tail.py
 #     sudo install -m 0644 pihole-ftl-tail.service /etc/systemd/system/
 #     sudo systemctl daemon-reload
@@ -12,10 +12,9 @@
 #     sudo tail -f /var/log/vault-dns/events.log
 #
 # Runs as root because:
-#   - reads /home/pi/pihole/data/etc-pihole/pihole-FTL.db (owned by the
-#     Pi-hole container's pihole user, UID 1000 on the host but with
-#     restrictive perms when other users on the host don't share the
-#     UID); root is the simplest "definitely can read it" choice
+#   - reads /home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db (owned
+#     by a sub-UID of poduser's rootless Pi-hole, so no normal user
+#     can read it); root is the simplest "definitely can read it" choice
 #   - writes /var/log/vault-dns/ and /var/lib/pihole-ftl-tail/
 #
 # The hardening below limits blast radius:
@@ -33,11 +32,8 @@
 [Unit]
 Description=Pi-hole FTL DB tail to Wazuh log (Vaultwarden DNS visibility)
 Documentation=https://github.com/DiogoF-Hub/Homelab/blob/main/Vaultwarden/wazuh-home/README.md
-After=network-online.target docker.service
+After=network-online.target
 Wants=network-online.target
-# Soft dependency on Pi-hole's container being up. If docker isn't
-# present (e.g. podman replaces it later), the soft dep is harmless.
-PartOf=docker.service
 
 [Service]
 Type=simple

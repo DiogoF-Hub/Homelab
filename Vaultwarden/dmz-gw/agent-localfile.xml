@@ -1,0 +1,9 @@
+<!-- dmz-gw: appended at the very end of /var/ossec/etc/ossec.conf (DNS sidecar output) -->
+<ossec_config>
+
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/vault-dns/events.log</location>
+  </localfile>
+
+</ossec_config>

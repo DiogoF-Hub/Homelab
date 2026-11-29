@@ -21,7 +21,8 @@ Homelab/
 │   ├── mycustom_list.txt
 │   ├── root_crontab.txt
 │   ├── pihole-shutdown.service               # systemd hook: docker compose down on every shutdown/reboot
-│   └── start-containers.sh
+│   ├── start-containers.sh
+│   └── host-hardening/                       # Pi-hole VM hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
 │
 ├── Vaultwarden/
 │   ├── .env.template
@@ -35,34 +36,41 @@ Homelab/
 │   ├── poduser_crontab.txt
 │   ├── root_crontab.txt
 │   ├── vault-shutdown.service                # systemd hook: podman-compose down as poduser on every shutdown/reboot
+│   ├── host-config/                          # Vault VM config as deployed: proxy env, logrotate, podman
+│   ├── host-hardening/                       # Vault VM hardening as deployed: sshd, fail2ban, sudo, modules, sysctl (every VM keeps its own copies)
 │   ├── bunkerweb/                            # mounted into the BunkerWeb container
 │   │   ├── robots.txt
 │   │   ├── security.txt
 │   │   └── custom-configs/                   # http / server-http / modsec / modsec-crs overlays
+│   ├── dmz-gw/                               # targets the DMZ gateway VM (dmzgw-home): the Vault VM's only DNS (Pi-hole allowlist + DoH) and HTTP/HTTPS egress (Squid), in its own VLAN (since 2026-11-28)
+│   │   ├── README.md
+│   │   ├── host-hardening/                   # dmz-gw hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
+│   │   └── squid/                            # Squid block + allowlist, as deployed on dmz-gw
+│   │       ├── squid.conf
+│   │       └── vault_domains_allow_proxy.txt
 │   ├── crowdsec/                             # mounted into the CrowdSec container
 │   │   ├── acquis.d/                         # log acquisition (BunkerWeb + Vaultwarden)
 │   │   ├── parsers/                          # custom Vaultwarden log parser
 │   │   ├── scenarios/                        # tightened bruteforce + user-enum scenarios
 │   │   └── whitelists/                       # admin-diagnostics false-positive drop
-│   ├── squid/                                # targets the LAN Pi-hole VM, which also runs Squid (Vault VM HTTP/HTTPS egress)
-│   │   ├── squid.conf
-│   │   └── vault_domains_allow_proxy.txt
 │   ├── vps/                                  # targets the public-facing edge VPS (Hetzner CX23 Falkenstein, TCP passthrough back home via WireGuard with PROXY protocol for real-IP preservation, no TLS termination on the VPS)
 │   │   ├── README.md                         # VPS provisioning + ops doc (Hetzner setup, PTR, DNS, UFW, WireGuard, nginx stream + PROXY, OPNsense WG, CrowdSec firewall bouncer)
 │   │   ├── crowdsec/                         # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge)
 │   │   ├── nginx/                            # nginx stream config (raw TCP passthrough with PROXY protocol)
 │   │   ├── scripts/                          # nightly maintenance: main.sh (apt, reboot only if needed) + root_crontab.txt
 │   │   └── wireguard/                        # WG tunnel config template
-│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the vaultwarden-vm group (gravity/ABP-syntax mirror of the Squid allowlist; consumed via Pi-hole's "Add allowlist" URL feature)
-│   ├── wazuh-home/                           # Targets the wazuh-home VM (Wazuh manager) + sidecar daemon for the LAN Pi-hole VM
+│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the Vault VM (dmz-gw's Pi-hole, Default group; gravity/ABP-syntax mirror of the Squid allowlist; consumed via Pi-hole's "Add allowlist" URL feature)
+│   ├── wazuh-home/                           # Targets the wazuh-home VM (Wazuh manager) + the sidecars on dmz-gw and the Vault VM; full layout in its README
 │   │   ├── README.md
-│   │   ├── pihole-agent.localfile.xml        # <localfile> blocks for the Pi-hole VM's wazuh-agent
-│   │   ├── manager-global.snippet.xml        # logall_json toggle for the wazuh-home <global> block
-│   │   ├── manager-rules.xml                 # rules 100250 / 100251 / 100252 (archive base + resolved + blocked)
+│   │   ├── UPGRADE.md                        # Wazuh upgrade: manager first, then the agents (all apt-held)
+│   │   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/   # one folder per pipeline: manager rules + agent localfiles
+│   │   ├── manager/ integrations/ retention/ # manager-wide config, the Discord integrator, index retention
+│   │   ├── scripts/                          # nightly main.sh + upgrade-wazuh.sh (manager host)
+│   │   ├── host-hardening/                   # wazuh-home hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
 │   │   ├── shutdown/after-indexer.conf       # systemd drop-in: wazuh-indexer stops last on shutdown
 │   │   └── sidecar/
-│   │       ├── pihole-ftl-tail.py            # Daemon: polls Pi-hole's FTL SQLite DB, emits one JSON event per Vault VM query
-│   │       └── pihole-ftl-tail.service       # systemd unit (root, hardened, 10s polling tick)
+│   │       ├── pihole/                       # pihole-ftl-tail (on dmz-gw): one JSON event per Vault VM DNS query
+│   │       └── vault/                        # modsec-tail (on the Vault VM): one JSON event per WAF match
 │   └── scripts/
 │       ├── root_scripts/                     # nightly orchestrator + phase scripts
 │       │   ├── lib.sh
@@ -77,7 +85,8 @@ Homelab/
 │       ├── poduser_scripts/
 │       │   └── start-containers.sh
 │       └── truenas_scripts/
-│           └── truenas-script.sh
+│           ├── truenas-script.sh
+│           └── truenas-script.env.example
 │
 ├── Minecraft-Server/
 │   ├── README.md
@@ -98,11 +107,28 @@ Homelab/
 │   ├── README.md
 │   └── generate_cert.sh
 │
+├── nids/                                     # nids-home: Raspberry Pi 5 Suricata sensor on the switch's mirror port
+│   ├── README.md                             # build record: mirror, NICs, NVMe boot, Suricata, EveBox, tuning, to-do
+│   ├── disable.conf                          # silenced SPAN-artifact SIDs
+│   ├── suricata-offload-eth0.service         # NIC offloads off on the capture port
+│   ├── logrotate-suricata, evebox.yaml       # rename + reopen rotation, EveBox (TLS, auth)
+│   ├── agent-localfile.xml, eeprom-config.txt # eve.json to Wazuh, NVMe-first boot order
+│   ├── host-hardening/                       # the Pi's own hardening files, as deployed
+│   ├── main.sh                               # nightly update (EEPROM check, reboot only if needed)
+│   ├── root_crontab.txt
+│   └── nids-shutdown.service                 # placeholder: clean stop of Suricata on shutdown
+│
 ├── opnsense/                                 # the firewall box (separate hardware)
-│   └── README.md                             # hardware, OS, plugins
+│   └── README.md                             # hardware, OS, plugins, time (chrony with NTS)
 │
 ├── proxmox/                                  # the Proxmox host the VMs run on
 │   ├── README.md                             # hardware, ZFS mirror, ARC limit
+│   ├── zfs.conf                              # /etc/modprobe.d/zfs.conf: the 3 GiB ARC limit
+│   ├── chrony-local-opnsense.sources         # /etc/chrony/sources.d/: OPNsense as the preferred NTP server
+│   ├── cpu-affinity.md                       # the exposed VM on its own physical core
+│   ├── main.sh                               # nightly update CHECK (lists waiting packages, never upgrades)
+│   ├── sshd_config-pve                       # Proxmox's sshd_config: 2222, root by key only, fetcher SFTP block
+│   ├── root_crontab.txt
 │   └── pve-overview                          # one-shot host + VM resource snapshot (run as root on the host)
 │
 └── Tailscale Windows VPN on demand/
@@ -115,7 +141,7 @@ Homelab/
 
 ### **Pi-hole**
 
-Runs on a **dedicated Debian 13 VM in Proxmox** on the LAN. The same VM also runs **Squid**, the Vaultwarden VM's HTTP/HTTPS egress proxy. Until October 2026 these were **two separate Ubuntu Server VMs** (Pi-hole, and a `proxy-home` VM for Squid); they were merged into this one Debian 13 VM to save RAM on the Proxmox host.
+Runs on a **dedicated Debian 13 VM in Proxmox**, alone in its own VLAN (VLAN 25), serving the LAN and the other internal VLANs. Until October 2026 it was an Ubuntu Server VM next to a `proxy-home` VM for Squid; the two were merged into one Debian 13 VM, and on 2026-11-28 Squid and the Vault VM's DNS moved on to the dedicated **dmz-gw** VM (see Vaultwarden below), so this is a plain Pi-hole again.
 
 * **Features**
 
@@ -124,7 +150,6 @@ Runs on a **dedicated Debian 13 VM in Proxmox** on the LAN. The same VM also run
   * HTTPS-only web interface on port 443
   * Fully env-configured through `FTLCONF_*`: local DNS records, reverse servers (conditional forwarding) back to OPNsense Unbound, wpad sinkholing, `bogusPriv`, and the reply-host settings that make `pi.hole` resolve over Tailscale
   * Custom blocklists, manual domain blocking, and a cookie-consent platform whitelist to prevent banner breakage
-  * DNS chokepoint for the Vaultwarden VM (strict per-client allowlist, every query shipped to Wazuh by a sidecar), with Squid next to it as the HTTP/HTTPS chokepoint
 * **Scripts**
 
   * `main.sh` for daily maintenance (gravity update → stop containers → image update → system update → reboot only if the update needs it, otherwise start the containers again), ending with a status line for the nightly Discord report
@@ -148,10 +173,10 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
   * Bans enforced **inline at BunkerWeb** (returns 403), no separate Cloudflare Worker
 * **Outbound isolation**
 
-  * Egress is default-deny on the VM and routed through two upstream chokepoints, both on the LAN Pi-hole VM:
+  * Egress is default-deny on the VM and routed through two upstream chokepoints, both on the **dmz-gw** VM, a small gateway alone in its own VLAN, so the Vault VM has no path to the home LAN at all ([`Vaultwarden/dmz-gw/`](Vaultwarden/dmz-gw/README.md)):
 
-    * **Squid** on the **LAN Pi-hole VM** for HTTP / HTTPS egress, enforced against a domain allowlist (`vault_domains_allow_proxy.txt`) and open to the Vault VM only
-    * **The homelab's LAN Pi-hole** for DNS, with DoH-encrypted upstream to Cloudflare Family and full per-query visibility via Wazuh (custom decoder + rule chain in `Vaultwarden/wazuh-home/` elevates every Vault-VM-srcip query to a level-3 alert)
+    * **Squid** for HTTP / HTTPS egress (the Debian package, hardened to run without root), enforced against a domain allowlist (`vault_domains_allow_proxy.txt`) and open to the Vault VM only
+    * **Its own Pi-hole** for DNS, serving only the Vault VM: a strict allowlist with a `.*` deny, DoH-encrypted upstream to Quad9, and full per-query visibility via Wazuh (a sidecar turns every Vault VM query into an alert, rules in `Vaultwarden/wazuh-home/`)
 * **Backups & redundancy**
 
   * Daily encrypted backups via **[age](https://github.com/FiloSottile/age)** (pinned binaries, public-key-only on the VM) and cryptographically signed with **[minisign](https://jedisct1.github.io/minisign/)** for tamper detection
@@ -229,6 +254,7 @@ During a shutdown systemd stops everything, and services with no order between t
 | --- | --- | --- |
 | **Vaultwarden VM** | [`Vaultwarden/vault-shutdown.service`](Vaultwarden/vault-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`REBUILD.md`](Vaultwarden/REBUILD.md) Phase 14) |
 | **Pi-hole VM** | [`PiHole/pihole-shutdown.service`](PiHole/pihole-shutdown.service) | `docker compose down`, before Docker stops (install: [`PiHole/README.md`](PiHole/README.md) step 6) |
+| **dmz-gw** | [`Vaultwarden/dmz-gw/dmzgw-shutdown.service`](Vaultwarden/dmz-gw/dmzgw-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`dmz-gw/README.md`](Vaultwarden/dmz-gw/README.md)) |
 | **wazuh-home** | [`wazuh-home/shutdown/after-indexer.conf`](Vaultwarden/wazuh-home/shutdown/after-indexer.conf) | drop-in: the indexer stops last (install: [`wazuh-home/README.md`](Vaultwarden/wazuh-home/README.md)) |
 | **TrueNAS** | none | TrueNAS stops its own services and pool cleanly. Don't add files to its `/etc`, updates wipe them |
 
@@ -236,27 +262,7 @@ They run on every normal shutdown or reboot, the nightly ones included. Never on
 
 ### 3. Start/shutdown order on the Proxmox host
 
-The Pi-hole VM and wazuh-home mount `/mnt/truenas-logs` over NFS from TrueNAS, so TrueNAS has to be up before them and stay up until they've unmounted it. Proxmox starts guests in ascending order and shuts them down in reverse:
-
-| VM | Order | Startup delay | Why |
-| --- | --- | --- | --- |
-| **TrueNAS** | 1 | 60 s | first up, last down; the delay gives its NFS share time to come up before the next VMs start |
-| **Vaultwarden VM** | 2 | | |
-| **Pi-hole VM** | 2 | | |
-| **wazuh-home** | 2 | | |
-
-From the Proxmox host shell:
-
-```bash
-qm set <truenas-vmid>     --startup order=1,up=60
-qm set <vaultwarden-vmid> --startup order=2
-qm set <pihole-vmid>      --startup order=2
-qm set <wazuh-vmid>       --startup order=2
-
-grep -H startup /etc/pve/qemu-server/*.conf     # check
-```
-
-Or in the web UI: *VM → Options → Start/Shutdown order* (double-click to edit). The order only matters when the whole Proxmox host shuts down or boots, and the start part only applies to VMs with *Start at boot* set to Yes. Each VM gets the *Shutdown timeout* there (180 s by default) before Proxmox forces it off.
+Each VM that starts at boot has its place in Proxmox's start order, so a VM only starts once the VMs it needs are up (TrueNAS first, then the Pi-hole VM, dmz-gw, wazuh-home, and the Vault VM last), and shutdown runs the other way round. The table, the reasons and the commands are in [`proxmox/README.md`](proxmox/README.md#vm-start-and-shutdown-order).
 
 ---
 
@@ -288,17 +294,20 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | Category | Channel | What posts there |
 |----------|---------|------------------|
 | General | #agents | a Wazuh agent has had no contact with the manager for 15 min (VM down or hung, agent stopped, network cut). A normal reboot's clean stop/start isn't posted. |
+| General | #fail2ban | fail2ban banned an IP for SSH brute force, on any host (the VPS and Proxmox included); the message names the host. |
 | General | #config-files | a nightly upgrade on any VM kept a locally edited config file and saved the package's new default as `.dpkg-dist`, so you can compare them. |
 | Vaultwarden | #maintenance | the Vault VM's nightly report: backup, container images (old → new version), APT upgrades, reboot, and a newer `wazuh-agent` when one is out. |
 | Vaultwarden | #modsecurity-blocks | BunkerWeb's WAF saw a real attack (CRS anomaly score ≥ 30): which site, what was tried, where it matched, and a link to the alert. No @, since it was already blocked and the IP banned. **With an @**: a server **response** looked like a leak (SQL error, stack trace, ...) and was blocked, which is either a real leak or Vaultwarden broken for someone. |
 | Vaultwarden | #dns-block | the Vault VM asked Pi-hole for a domain that isn't on its allowlist. |
 | Vaultwarden | #squid-block | Squid refused an outbound request from the Vault VM (domain not allowlisted). |
 | Vaultwarden | #firewall | OPNsense blocked a new connection from or to the Vault VM. |
-| Vaultwarden | #fail2ban | fail2ban banned an IP for SSH brute force, on any home VM. |
 | Vaultwarden | #crowdsec | planned: CrowdSec doesn't feed Wazuh yet, so nothing posts here for now. |
 | Pi-Hole | #maintenance | the Pi-hole VM's nightly report: Docker images, APT, reboot or containers restarted, any problem (e.g. gravity update failed), and a newer `wazuh-agent` when one is out. |
 | Wazuh | #maintenance | wazuh-home's nightly report: APT, reboot, and **a newer Wazuh version** for the held packages (the cue for [`UPGRADE.md`](Vaultwarden/wazuh-home/UPGRADE.md)). |
-| VPS | #maintenance | the edge VPS's nightly report. Starts once the VPS has a Wazuh agent; the script already writes the status line. |
+| VPS | #maintenance | the edge VPS's nightly report: APT, reboot, and an nginx update. |
+| dmz-gw | #maintenance | dmz-gw's nightly report: gravity, Podman images, APT, the Squid checks, reboot or containers restarted. |
+| NIDS | #maintenance | the Suricata sensor's nightly report: APT, reboot, the Pi's bootloader EEPROM. |
+| PVE | #maintenance | the Proxmox host's nightly **check**: which packages are waiting for a manual upgrade in the GUI, a held `wazuh-agent` with a newer version, and whether an installed kernel still needs a reboot. |
 
 Maintenance colours: 🟢 OK, 🔵 OK with updated container images, 🟠 degraded (finished, but something went wrong), 🔴 failed (the run stopped early, the message says at which step).
 

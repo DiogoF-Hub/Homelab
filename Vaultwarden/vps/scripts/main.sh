@@ -6,6 +6,8 @@
 # Phases (all in this one file; the VPS has no containers / no vault
 # data to coordinate, so the multi-phase orchestrator pattern from the
 # Vault VM doesn't earn its keep here):
+#   - wait up to 5 min for the apt/dpkg lock (unattended-upgrades, enabled
+#     below, may be running when cron starts us)
 #   - dpkg --configure -a       (clear any half-finished package state)
 #   - apt-get update
 #   - upgrade openssh-server with UCF_FORCE_CONFFOLD=1 so a maintainer
@@ -18,11 +20,15 @@
 #     UCF_FORCE_CONFFOLD=1 covers that package no matter what.
 #   - ensure unattended-upgrades is installed + enabled
 #   - apt-get upgrade
-#   - apt-get dist-upgrade
+#   - apt-get dist-upgrade (both retried once if apt-listbugs stopped them,
+#     see apt_with_listbugs_retry; held-back packages are reported)
 #     (every upgrade keeps locally edited config files, dpkg
 #     --force-confdef --force-confold, instead of stopping at dpkg's
 #     keep-or-replace prompt; the new default lands as <file>.dpkg-dist)
 #   - apt-get autoremove --purge + apt-get clean
+#   - nginx check: old -> new version in the report when it was updated
+#     (Discord @s on it), and a problem when nginx isn't running or
+#     its config test fails at the end of the run
 #   - 30-day log retention
 #   - reboot only if needed: a package wrote /var/run/reboot-required,
 #     or needrestart reports a newer kernel than the running one
@@ -105,16 +111,46 @@ MAINT_STEP="start"
 MAINT_ERRORS=()
 MAINT_FATAL=""
 MAINT_EMITTED=""
+MAINT_LOGS=("$PHASE_LOG")   # this run's log, read for the report's Details
 MAINT_KV=()
 MAINT_UPGRADABLE=()
 MAINT_HELD_UPDATES=()
 
+# maint_log_errors STATUS: the error-looking lines from the end of this
+# run's logs (MAINT_LOGS), joined with " | ", max 6 lines / 600 characters,
+# for the report's Details: apt/dpkg "E:"/"W:" lines, dpkg errors and
+# anything saying error or failed. For a fail with no such line, the last 3
+# log lines instead, so the report never says nothing about a real failure.
+maint_log_errors() {
+    local status="$1" f tail_lines="" picked
+    for f in "${MAINT_LOGS[@]}"; do
+        [ -r "$f" ] && tail_lines+="$(tail -n 60 "$f" 2>/dev/null)"$'\n'
+    done
+    [ -n "$tail_lines" ] || return 0
+    tail_lines=$(printf '%s' "$tail_lines" | tr -d '\000-\010\013-\037' \
+        | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+        | grep -v -E '^$|^(Get|Hit|Ign|Fetched|Reading|Building|Calculating)[: ]' || true)
+    # Whole words only, so package names like fail2ban or liberror-perl in
+    # apt's normal output don't count as errors.
+    picked=$(grep -i -E '^(E|W): |^dpkg: |\[ERROR\]|\[✗\]|\berror\b|\bfailed\b' <<< "$tail_lines" | tail -n 6 || true)
+    if [ -z "$picked" ] && [ "$status" = "fail" ]; then
+        picked=$(tail -n 3 <<< "$tail_lines")
+    fi
+    picked=$(paste -sd'|' <<< "$picked" | sed 's/|/ | /g')
+    printf '%s' "${picked:0:600}"
+}
+
 # maint_emit [key=value ...]: append the run's status line.
 maint_emit() {
-    local status="ok" sev="info" json kv key val
+    local status="ok" sev="info" json kv key val detail
     (( ${#MAINT_ERRORS[@]} )) && status="degraded"
     [[ -n "$MAINT_FATAL" ]] && status="fail" && MAINT_ERRORS=("$MAINT_FATAL" "${MAINT_ERRORS[@]}")
     [[ "$status" != "ok" ]] && sev="warn"
+    # Not ok: add the real error lines from the log (the report's Details).
+    if [[ "$status" != "ok" ]]; then
+        detail=$(maint_log_errors "$status")
+        [[ -n "$detail" ]] && set -- "$@" "fail_detail=$detail"
+    fi
     # maint_sev, not status, is what the rules match: Wazuh reserves
     # "status" as a static field a rule can't match with <field>.
     json=$(printf '{"event_type":"host_maint","role":"%s","host":"%s","ts":"%s","status":"%s","maint_sev":"%s"' \
@@ -139,6 +175,20 @@ maint_on_exit() {
     fi
 }
 
+# maint_kv_set KEY VALUE: set one key=value of the status line, replacing
+# it if it's already there (the apt snapshot runs again after an
+# apt-listbugs retry).
+maint_kv_set() {
+    local key="$1" val="$2" i
+    for i in "${!MAINT_KV[@]}"; do
+        if [[ "${MAINT_KV[$i]}" == "$key="* ]]; then
+            MAINT_KV[i]="$key=$val"
+            return
+        fi
+    done
+    MAINT_KV+=("$key=$val")
+}
+
 # maint_apt_snapshot: right after apt-get update, record what is about to
 # be upgraded (held packages left out, they're never upgraded here) and
 # which held packages have a newer version waiting (the Wazuh packages,
@@ -156,9 +206,53 @@ maint_apt_snapshot() {
             MAINT_HELD_UPDATES+=("$p → $cand")
         fi
     done
-    MAINT_KV+=("apt_count=${#MAINT_UPGRADABLE[@]}"
-               "apt_upgraded=$(IFS=,; echo "${MAINT_UPGRADABLE[*]}")"
-               "held_updates=$(IFS=,; echo "${MAINT_HELD_UPDATES[*]}")")
+    maint_kv_set apt_count "${#MAINT_UPGRADABLE[@]}"
+    maint_kv_set apt_upgraded "$(IFS=,; echo "${MAINT_UPGRADABLE[*]}")"
+    maint_kv_set held_updates "$(IFS=,; echo "${MAINT_HELD_UPDATES[*]}")"
+}
+
+# listbugs_pins: the packages apt-listbugs has pinned (held back) because of
+# an open critical/grave Debian bug, as "pkg (#NNN: title)" joined with ", ".
+# Empty when there are none. apt-listbugs writes one block per package to
+# /etc/apt/preferences.d/apt-listbugs and its daily timer removes the block
+# once the bug is fixed. Same function as the Vault VM's lib.sh.
+listbugs_pins() {
+    local f=/etc/apt/preferences.d/apt-listbugs
+    [[ -r "$f" ]] || return 0
+    awk '
+        /^Explanation: +#[0-9]+:/ { sub(/^Explanation: +/, ""); bug = (bug ? bug "; " : "") $0 }
+        /^Package:/               { pkg = $2 }
+        /^[[:space:]]*$/          { if (pkg) out = out (out ? ", " : "") pkg (bug ? " (" bug ")" : ""); pkg = ""; bug = "" }
+        END                       { if (pkg) out = out (out ? ", " : "") pkg (bug ? " (" bug ")" : ""); printf "%s", out }
+    ' "$f"
+}
+
+# apt_with_listbugs_retry ACTION: run `apt-get ACTION`, retrying once when
+# apt-listbugs is what stopped it. On an open critical/grave bug in a new
+# version, apt-listbugs pins that package at the installed version and
+# aborts the WHOLE run (error code 10), so without a retry one buggy package
+# would hold back every update, security fixes included. The pin only takes
+# effect in a new apt session, so the retry upgrades everything else and
+# leaves the buggy package where it is; the run reports degraded with the
+# pinned package and its bug. Same logic as the Vault VM's system-update.sh.
+apt_with_listbugs_retry() {
+    local action="$1" mark
+    MAINT_STEP="apt-get $action"
+    log "apt-get $action"
+    mark=$(wc -l < "$PHASE_LOG")
+    apt-get "${APT_CONF_OPTS[@]}" "$action" -y >> "$PHASE_LOG" 2>&1 && return 0
+    # process substitution, not a pipe: with pipefail, grep -q quitting early
+    # can SIGPIPE tail and turn a match into "false"
+    if grep -q 'apt-listbugs apt returned an error code' < <(tail -n +"$((mark + 1))" "$PHASE_LOG"); then
+        log "WARN: apt-listbugs stopped apt-get $action and pinned: $(listbugs_pins); retrying once without them"
+        maint_apt_snapshot
+        if apt-get "${APT_CONF_OPTS[@]}" "$action" -y >> "$PHASE_LOG" 2>&1; then
+            MAINT_ERRORS+=("apt-listbugs held back $(listbugs_pins) (open critical bug), everything else upgraded")
+            return 0
+        fi
+        fail "apt-get $action failed, also after apt-listbugs pinned $(listbugs_pins)"
+    fi
+    fail "apt-get $action failed"
 }
 
 # ---- preflight -----------------------------------------------------------
@@ -182,6 +276,17 @@ fi
 # second copy that just exits doesn't report.
 trap 'maint_on_exit; rm -f "$LOCK_FILE"' EXIT
 
+# ---- wait for the apt/dpkg lock -----------------------------------------
+# unattended-upgrades (apt-daily / apt-daily-upgrade timers) may hold it
+# when cron starts us. Wait for it instead of failing on the first apt call.
+
+readonly APT_LOCK_TIMEOUT=300
+MAINT_STEP="waiting for the apt/dpkg lock"
+log "waiting for the apt/dpkg lock (up to ${APT_LOCK_TIMEOUT}s)"
+if ! apt-get -o DPkg::Lock::Timeout="$APT_LOCK_TIMEOUT" -s check > /dev/null 2>&1; then
+    fail "apt/dpkg lock still held after ${APT_LOCK_TIMEOUT}s, nothing was updated"
+fi
+
 # ---- header --------------------------------------------------------------
 
 {
@@ -199,6 +304,19 @@ log "auto-update starting"
 log "fixing any pending dpkg state (dpkg --configure -a)"
 dpkg --configure -a >> "$PHASE_LOG" 2>&1 \
     || fail "dpkg --configure -a failed"
+
+# A remote (WPK) agent upgrade from wazuh-home installs the package with
+# dpkg, which drops the apt hold. Set it again before apt runs, so this host
+# never installs a newer agent than the manager. Idempotent: does nothing
+# when the hold is already there.
+if dpkg -s wazuh-agent >/dev/null 2>&1 && [ -z "$(apt-mark showhold wazuh-agent)" ]; then
+    if apt-mark hold wazuh-agent >> "$PHASE_LOG" 2>&1; then
+        log "wazuh-agent was not held (reset by a WPK upgrade), held again"
+    else
+        log "WARN: could not hold wazuh-agent"
+        MAINT_ERRORS+=("could not hold wazuh-agent")
+    fi
+fi
 
 # ---- apt update ----------------------------------------------------------
 
@@ -240,19 +358,52 @@ systemctl enable --now unattended-upgrades.service apt-daily.timer apt-daily-upg
 
 # ---- main upgrades -------------------------------------------------------
 
-log "apt-get upgrade"
-apt-get "${APT_CONF_OPTS[@]}" upgrade -y >> "$PHASE_LOG" 2>&1 \
-    || fail "apt-get upgrade failed"
+# nginx version before the upgrades, to report an update (the reverse
+# proxy is the VPS's whole job, so a new version gets an @ on Discord).
+NGINX_BEFORE=$(dpkg-query -W -f='${Version}' nginx 2>/dev/null || true)
 
-log "apt-get dist-upgrade"
-apt-get "${APT_CONF_OPTS[@]}" dist-upgrade -y >> "$PHASE_LOG" 2>&1 \
-    || fail "apt-get dist-upgrade failed"
+
+apt_with_listbugs_retry upgrade
+apt_with_listbugs_retry dist-upgrade
+
+# Packages apt-listbugs holds back (tonight or an earlier night), with the
+# bug, so the report says why they aren't upgrading. Empty = none held.
+LISTBUGS_PINS=$(listbugs_pins)
+if [[ -n "$LISTBUGS_PINS" ]]; then
+    MAINT_KV+=("listbugs_pins=$LISTBUGS_PINS")
+fi
 
 # ---- cleanup -------------------------------------------------------------
 
 log "apt autoremove + clean"
 apt-get autoremove --purge -y >> "$PHASE_LOG" 2>&1 || true
 apt-get clean                 >> "$PHASE_LOG" 2>&1 || true
+
+# ---- nginx check ---------------------------------------------------------
+# Updated: report old -> new. Every night: nginx must still be running and
+# its config must pass `nginx -t` (an update or a needrestart restart
+# that left it down would take the vault offline).
+
+MAINT_STEP="nginx check"
+NGINX_AFTER=$(dpkg-query -W -f='${Version}' nginx 2>/dev/null || true)
+if [[ -n "$NGINX_BEFORE" && -n "$NGINX_AFTER" && "$NGINX_BEFORE" != "$NGINX_AFTER" ]]; then
+    log "nginx updated: $NGINX_BEFORE -> $NGINX_AFTER"
+    MAINT_KV+=("nginx_updated=$NGINX_BEFORE → $NGINX_AFTER")
+fi
+log "nginx config test (nginx -t)"
+if ! NGINX_TEST=$(nginx -t 2>&1); then
+    printf '%s\n' "$NGINX_TEST" >> "$PHASE_LOG"
+    # The [emerg] line says what's wrong (file and line), so it goes into
+    # the error message itself.
+    log "ERROR: nginx config test failed: $(grep -m 1 -F '[emerg]' <<< "$NGINX_TEST" || true)"
+    MAINT_ERRORS+=("nginx config test failed (nginx -t)")
+else
+    printf '%s\n' "$NGINX_TEST" >> "$PHASE_LOG"
+fi
+if ! systemctl is-active --quiet nginx; then
+    log "ERROR: nginx is not running"
+    MAINT_ERRORS+=("nginx is not running, the vault is unreachable")
+fi
 
 # ---- log retention -------------------------------------------------------
 

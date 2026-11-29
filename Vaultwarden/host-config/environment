@@ -1,0 +1,6 @@
+http_proxy="http://192.168.55.2:3128"
+https_proxy="http://192.168.55.2:3128"
+HTTP_PROXY="http://192.168.55.2:3128"
+HTTPS_PROXY="http://192.168.55.2:3128"
+NO_PROXY="localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"
+no_proxy="localhost,127.0.0.1,0.0.0.0,::1,192.168.50.3,vaultwarden-home,crowdsec,bunkerweb,vaultwarden"

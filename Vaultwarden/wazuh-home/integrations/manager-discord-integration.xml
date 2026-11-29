@@ -38,9 +38,10 @@
                posted to #config-files with an @ (to #maintenance while
                no "conffile" webhook is configured).
     - host maintenance: rules 100511 (ok) + 100512 (degraded/fail), the
-               nightly report of the Pi-hole VM, wazuh-home and the VPS.
-               Posted to the #maintenance of each host's Discord category
-               (webhook keys maintenance-pihole / -wazuh / -vps), @ on
+               nightly report of the Pi-hole VM, wazuh-home, the VPS and
+               the Proxmox host (check only). Posted to the #maintenance of
+               each host's Discord category (webhook keys
+               maintenance-pihole / -wazuh / -vps / -pve), @ on
                degraded/fail or updated Pi-hole images.
     - agents : rule 504 (Wazuh agent disconnected: no contact for 15 min).
                506 / 503 (clean stop / start at every reboot) are left

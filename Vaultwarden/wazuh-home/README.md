@@ -6,20 +6,20 @@ This folder holds the Wazuh-side configuration for the Vaultwarden stack: struct
 
 | Source | Surfaces | Manager rules | Discord (channel / when) |
 |--------|----------|---------------|--------------------------|
-| **DNS** (Pi-hole FTL sidecar) | every Vault VM DNS query; allowlist denials | 100250-100253 | #dns, `status=blocked-regex` |
+| **DNS** (dmz-gw's Pi-hole FTL sidecar) | every Vault VM DNS query; allowlist denials | 100250-100253 | #dns, `status=blocked-regex` |
 | **ModSecurity** (BunkerWeb WAF) | CRS matches, tiered by anomaly score, named from `known-attacks.json`; the full audit record rides along | 100300-100305 | #modsec, @ every time, only: a blocked real Bitwarden client (100305), a flagged response (100304), or any modsec event the table can't name yet, at any score (100301-100303) |
 | **BunkerWeb denials** (same sidecar, `error.log`) | every request a BunkerWeb plugin denied (dnsbl, crowdsec, country, rdns, ...) | 100320-100321 | none |
-| **fail2ban** (all hosts) | SSH brute-force bans | 100400-100401 | #fail2ban, every ban |
-| **Squid** (LAN Pi-hole VM) | egress-allowlist denials | built-in `squid` group | #squid, `action=TCP_DENIED` |
-| **host maintenance** (Pi-hole VM, wazuh-home, VPS `main.sh`) | nightly run summary per host (apt, reboot, Pi-hole images) | 100510-100512 | #maintenance of each host's Discord category, @ on degraded/fail or updated Pi-hole images |
+| **fail2ban** (every host) | SSH brute-force bans | 100400-100401 | #fail2ban (General), every ban |
+| **Squid** (dmz-gw) | every Vault VM egress request: denials (built-in rules) and allowed requests (100800, so they reach the alerts index too) | built-in `squid` group + 100800 (`squid_allowed`) | #squid, `action=TCP_DENIED` |
+| **host maintenance** (LAN Pi-hole VM, wazuh-home, dmz-gw, nids-home, VPS, Proxmox `main.sh`) | nightly run summary per host (apt, reboot, Pi-hole / Podman images; Proxmox: updates waiting, check only) | 100510-100512 | #maintenance of each host's Discord category, @ on degraded/fail, updated Pi-hole images or an nginx update on the VPS |
 | **maintenance** (Vault VM `main.sh`) | nightly run summary (backup / docker / apt / reboot) | 100500-100502 | #maintenance, every run (green OK; @ on degraded/fail or updated images) |
 | **dpkg config files** (all hosts) | an upgrade kept a locally edited config file | 100600-100601 | #config-files, @ on every `keep` |
 | **Agent health** (all agents) | an agent has had no contact for 15 min | built-in 504 | #agents, @ every time |
 | **OPNsense firewall** (syslog) | blocked traffic from / to the Vault VM | 100700-100701 (on built-in 87701) | #firewall, once per connection per 3 min |
 
-One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in ideas.md), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701 (the retired text-log DNS pipeline used 100190-100210; keep new pipelines clear of those).
+One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in ideas.md), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701, Squid allowed requests 100800 (the retired text-log DNS pipeline used 100190-100210; keep new pipelines clear of those).
 
-Squid has no files in this folder beyond its `<integration>` block: the Wazuh agent installer auto-discovers `/var/log/squid/access.log` on the LAN Pi-hole VM (as long as Squid is installed before the agent), and the squid decoder/rules are built into Wazuh, so there's nothing custom to deploy for it.
+Squid needs no agent-side file: the Wazuh agent installer auto-discovers `/var/log/squid/access.log` on dmz-gw (as long as Squid is installed before the agent), and the squid decoder is built into Wazuh. The built-in rules only alert on error codes, so allowed requests would stay at level 0 (archives only, 30 days, no `rule.*` fields); [`squid/manager-squid-rules.xml`](squid/manager-squid-rules.xml) lifts them to level 3 (rule 100800) so every request is in the alerts index for 180 days.
 
 The **DNS pipeline is documented in full below** (it's the most involved, with a sidecar daemon). ModSecurity, fail2ban, maintenance, and Discord each get a short section further down pointing at their snippet files, whose header comments carry the detailed rationale.
 
@@ -33,17 +33,18 @@ wazuh-home/
 ├── dns/           manager-rules.xml + pihole-agent.localfile.xml
 ├── modsec/        manager-modsec-rules.xml + vault-modsec-agent.localfile.xml
 ├── fail2ban/      manager-fail2ban-decoder.xml + manager-fail2ban-rules.xml + fail2ban-agent.localfile.xml
-├── maintenance/   manager-maint-rules.xml + vault-maint-agent.localfile.xml (Vault VM); manager-host-maint-rules.xml + host-maint.localfile.xml + logrotate-maint-status (Pi-hole VM, wazuh-home, VPS)
+├── maintenance/   manager-maint-rules.xml + vault-maint-agent.localfile.xml (Vault VM); manager-host-maint-rules.xml + host-maint.localfile.xml + logrotate-maint-status (every other host)
 ├── dpkg/          manager-dpkg-decoder.xml + manager-dpkg-rules.xml   (no agent file: /var/log/dpkg.log is a default localfile)
+├── squid/        manager-squid-rules.xml   (no agent file: the agent installer finds Squid's access.log)
 ├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml   (no agent: OPNsense sends syslog)
 ├── manager/       manager-global.snippet.xml          (logall_json; manager-wide, not pipeline-specific)
 ├── integrations/  custom-discord.py + manager-discord-integration.xml + discord-webhooks.json.example
 ├── retention/     ism-delete-30d.json + ism-delete-180d.json + wazuh-log-cleanup.{sh,service,timer}   (manager host)
-├── scripts/       main.sh + root_crontab.txt   (manager host: nightly apt full-upgrade, logs to TrueNAS, reboot only if required)
+├── scripts/       main.sh + root_crontab.txt   (manager host: nightly apt full-upgrade, logs to TrueNAS, reboot only if required); upgrade-wazuh.sh (Wazuh upgrade in one run: server, then the agents remotely, see UPGRADE.md)
 ├── shutdown/      after-indexer.conf   (manager host: systemd drop-in, indexer starts first and stops last)
 ├── UPGRADE.md     step-by-step Wazuh upgrade: manager host first, then the agents (all packages are apt-held)
 └── sidecar/
-    ├── pihole/    pihole-ftl-tail.py + .service        (installs on the LAN Pi-hole VM)
+    ├── pihole/    pihole-ftl-tail.py + .service        (installs on dmz-gw)
     └── vault/     modsec-tail.py + .service + known-attacks.json   (installs on the Vault VM)
 ```
 
@@ -58,11 +59,11 @@ config.
 
 ## DNS visibility (Pi-hole FTL)
 
-This routes the VM's DNS through the homelab's existing LAN Pi-hole, tails Pi-hole's FTL SQLite database with a small sidecar daemon, and ships structured per-query events into Wazuh.
+This routes the Vault VM's DNS through dmz-gw's Pi-hole (a Pi-hole of its own, in its own VLAN, see [`../dmz-gw/README.md`](../dmz-gw/README.md)), tails Pi-hole's FTL SQLite database with a small sidecar daemon, and ships structured per-query events into Wazuh. Until 2026-11-28 the same setup ran on the LAN Pi-hole VM.
 
 It is the successor to two earlier iterations:
 
-1. The original "dnsproxy on the proxy-home VM" setup (the former Squid VM, since merged into the Pi-hole VM), retired when DNS visibility moved up the stack into Wazuh.
+1. The original "dnsproxy on the proxy-home VM" setup (the former Squid VM, since merged into the LAN Pi-hole VM, whose Squid then moved to dmz-gw), retired when DNS visibility moved up the stack into Wazuh.
 2. The first "Wazuh on Pi-hole's text log" iteration, retired because Pi-hole's dnsmasq text log emits four-plus different syntactic patterns for "this query was blocked" depending on the source (gravity adlist, manual exact-deny, regex, blocked-upstream-NULL, externally-blocked NXDOMAIN, ...). Building decoder regex that catches them all and stays correct across Pi-hole versions was whack-a-mole. The current FTL-DB approach reads Pi-hole's normalized `status` integer column instead.
 
 ## Why this exists
@@ -70,23 +71,23 @@ It is the successor to two earlier iterations:
 Two things the Vault VM gets out of this:
 
 1. **Visibility**: every DNS query the VM makes (Let's Encrypt endpoints, Cloudflare tunnel, CrowdSec hub, apt mirrors, the Vaultwarden domain itself, Wazuh feeds) shows up as a Wazuh alert in the dashboard, scoped to the Vault VM's source IP, with full per-query metadata (qtype, query, status, blocked-or-not). If the host gets compromised and starts phoning home, the resolution attempt is captured before egress even tries.
-2. **DoH-encrypted upstream + Family-DNS filtering**, inherited from Pi-hole's existing `adguard/dnsproxy` upstream. Same upstream encryption story as the old dedicated-DoH-gateway setup, no plaintext-on-LAN sniffability.
+2. **DoH-encrypted upstream**, through Pi-hole's `adguard/dnsproxy` sidecar to Quad9 (which also refuses known-malicious domains). Same upstream encryption story as the old dedicated-DoH-gateway setup, no plaintext DNS leaves the house.
 
-Unexpected-domain alerting is already handled: the Vault VM resolves through a Pi-hole `vaultwarden-vm` group with a `.*` deny-regex + allowlist, so any non-allowlisted lookup comes back `status=blocked-regex`, fires rule 100252, and pings #dns. That subsumes the "allowlist-anomaly" feature originally sketched for a Wazuh integrator; see `Vaultwarden/ideas.md` idea #7 Phase C.
+Unexpected-domain alerting is already handled: the Vault VM resolves through dmz-gw's Pi-hole, whose Default group (the Vault VM is its only client) has a `.*` deny-regex + allowlist, so any non-allowlisted lookup comes back `status=blocked-regex`, fires rule 100252, and pings #dns. That subsumes the "allowlist-anomaly" feature originally sketched for a Wazuh integrator; see `Vaultwarden/ideas.md` idea #7 Phase C.
 
 ## Architecture
 
 ```
 Vaultwarden VM (192.168.50.3, VLAN-DMZ)
-  /etc/resolv.conf -> 192.168.173.2
+  /etc/resolv.conf -> 192.168.55.2 (from the VLAN-DMZ DHCP)
               │
-              │  UDP/53 (DMZ -> LAN; OPNsense pass rule)
+              │  UDP/53 (VLAN-DMZ -> DMZGW; OPNsense pass rule)
               ▼
-LAN Pi-hole VM (192.168.173.2)
-  ├─ pihole-FTL (dnsmasq)
-  │     writes /etc/pihole/pihole-FTL.db (SQLite, host bind mount via PiHole/docker-compose.yml)
+dmz-gw VM (192.168.55.2, VLAN-DMZGW)
+  ├─ pihole-FTL (dnsmasq, rootless Podman as poduser)
+  │     writes /etc/pihole/pihole-FTL.db (SQLite, host bind mount via dmz-gw/docker-compose.yml)
   │
-  ├─ adguard/dnsproxy (sidecar, DoH upstream to Cloudflare Family)
+  ├─ adguard/dnsproxy (sidecar, DoH upstream to Quad9)
   │
   ├─ pihole-ftl-tail.py (this folder's sidecar daemon, systemd-managed)
   │     polls FTL DB every 10s, filters to Vault VM client
@@ -104,22 +105,22 @@ wazuh-home (manager)
   ├─ rule 100250 level 0  (every Vault DNS event, archived; discriminated by event_type=vault_dns)
   ├─ rule 100251 level 3  (resolved query: forwarded / cached / etc)
   ├─ rule 100252 level 6  (Pi-hole's allowlist policy denied: gravity, regex, exact deny, CNAME variants)
-  └─ rule 100253 level 4  (upstream returned non-answer: NULL / NXDOMAIN / NODATA, e.g. Cloudflare Family filtering or domain has no A record)
+  └─ rule 100253 level 4  (upstream returned non-answer: NULL / NXDOMAIN / NODATA, e.g. a domain Quad9 blocks as malicious, or one with no A record)
 ```
 
 ## Files in this folder
 
 | File | Where it goes | What it does |
 |------|---------------|--------------|
-| `sidecar/pihole/pihole-ftl-tail.py` | Install at **Pi-hole VM** `/usr/local/sbin/pihole-ftl-tail.py` | The daemon. Reads Pi-hole's FTL DB, emits structured JSON events. ~360 lines, stdlib only |
-| `sidecar/pihole/pihole-ftl-tail.service` | Install at **Pi-hole VM** `/etc/systemd/system/pihole-ftl-tail.service` | Systemd unit running the daemon as root with hardening (`ProtectSystem`, `RestrictAddressFamilies=AF_UNIX`, etc.) |
-| `dns/pihole-agent.localfile.xml` | Append to a `<ossec_config>` block in **Pi-hole VM** `/var/ossec/etc/ossec.conf` | Tells the Wazuh agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
+| `sidecar/pihole/pihole-ftl-tail.py` | Install at **dmz-gw** `/usr/local/sbin/pihole-ftl-tail.py` | The daemon. Reads Pi-hole's FTL DB, emits structured JSON events. ~360 lines, stdlib only |
+| `sidecar/pihole/pihole-ftl-tail.service` | Install at **dmz-gw** `/etc/systemd/system/pihole-ftl-tail.service` | Systemd unit running the daemon as root with hardening (`ProtectSystem`, `RestrictAddressFamilies=AF_UNIX`, etc.) |
+| `dns/pihole-agent.localfile.xml` (dmz-gw's deployed copy: [`../dmz-gw/agent-localfile.xml`](../dmz-gw/agent-localfile.xml)) | Append to a `<ossec_config>` block in **dmz-gw** `/var/ossec/etc/ossec.conf` | Tells the Wazuh agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
 | `manager/manager-global.snippet.xml` | One-line addition inside the `<global>` block in **wazuh-home** `/var/ossec/etc/ossec.conf` | Enables `logall_json` so level-0 events (rule 100250 base) land in `archives.json` and are searchable. Pair with `archives.enabled: true` in `/etc/filebeat/filebeat.yml` to also expose them as `wazuh-archives-4.x-*` in the dashboard (see deploy step 5) |
 | `dns/manager-rules.xml` | Append inside **wazuh-home** `/var/ossec/etc/rules/local_rules.xml` | Four-rule chain: 100250 (archive base) + 100251 (resolved) + 100252 (Pi-hole policy block) + 100253 (upstream no-answer) |
 
 These are reference snippets, not deployable files. The actual files on each VM (`ossec.conf`, `local_rules.xml`) carry stock Wazuh content that we don't replace; we only append our additions. Exception: the sidecar script + systemd unit get installed verbatim under `/usr/local/sbin/` and `/etc/systemd/system/` respectively.
 
-The Pi-hole regex allowlist that pairs with this stack lives at [`Vaultwarden/vault_domains_allow_dns.txt`](../vault_domains_allow_dns.txt), one level up. It's not in this folder because it isn't really Wazuh config; Wazuh just observes the result. See `Vaultwarden/README.md` § "Pi-hole groups + DNS-layer allowlist for the Vault VM" for the deploy procedure.
+The Pi-hole regex allowlist that pairs with this stack lives at [`Vaultwarden/vault_domains_allow_dns.txt`](../vault_domains_allow_dns.txt), one level up. It's not in this folder because it isn't really Wazuh config; Wazuh just observes the result. See `Vaultwarden/README.md` § "DNS-layer allowlist for the Vault VM (Pi-hole Default group)" for the deploy procedure.
 
 There is **no** `manager-decoder.xml` in this folder. The previous text-log pipeline used a custom dnsmasq decoder; the current FTL-DB pipeline uses Wazuh's built-in JSON decoder, which auto-extracts every JSON key into `data.*` fields. No custom decoder needed.
 
@@ -127,19 +128,19 @@ There is **no** `manager-decoder.xml` in this folder. The previous text-log pipe
 
 ### 1. Confirm the Pi-hole compose has the FTL DB bind mount
 
-The sidecar reads the DB on the **host** at `/home/pi/pihole/data/etc-pihole/pihole-FTL.db`, which is the bind-mount target of the container's `/etc/pihole`. If your compose uses a different path, update `FTL_DB` near the top of `pihole-ftl-tail.py`.
+The sidecar reads the DB on the **host** at `/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db`, which is the bind-mount target of the container's `/etc/pihole` in [`../dmz-gw/docker-compose.yml`](../dmz-gw/docker-compose.yml). If your compose uses a different path, update `FTL_DB` near the top of `pihole-ftl-tail.py`.
 
 Quick check:
 
 ```bash
-ls -la /home/pi/pihole/data/etc-pihole/pihole-FTL.db
-sudo sqlite3 -readonly /home/pi/pihole/data/etc-pihole/pihole-FTL.db \
+sudo ls -la /home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db
+sudo sqlite3 -readonly /home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db \
   "SELECT count(*) FROM queries WHERE timestamp > strftime('%s','now','-1 hour')"
 ```
 
-If the count returns a positive number, the DB is reachable and writing.
+If the count returns a positive number, the DB is reachable and writing (`sudo apt install sqlite3` first if the command is missing).
 
-### 2. Install the sidecar on the Pi-hole VM
+### 2. Install the sidecar on dmz-gw
 
 ```bash
 # create the log + state dirs (the script creates them too, but doing
@@ -149,7 +150,7 @@ sudo mkdir -p /var/log/vault-dns /var/lib/pihole-ftl-tail
 sudo chown root:root /var/log/vault-dns /var/lib/pihole-ftl-tail
 sudo chmod 0750      /var/log/vault-dns /var/lib/pihole-ftl-tail
 
-# from the repo working copy on the Pi-hole VM (or scp the two files
+# from the repo working copy on dmz-gw (or scp the two files
 # over)
 sudo install -m 0755 sidecar/pihole/pihole-ftl-tail.py     /usr/local/sbin/pihole-ftl-tail.py
 sudo install -m 0644 sidecar/pihole/pihole-ftl-tail.service /etc/systemd/system/pihole-ftl-tail.service
@@ -163,12 +164,12 @@ sudo journalctl -u pihole-ftl-tail -n 20
 sudo tail -f /var/log/vault-dns/events.log
 ```
 
-Set up logrotate (host-side config, NOT shipped in the repo, see Vaultwarden README §Log Rotation for the canonical config text):
+Set up logrotate (repo copy: [`../dmz-gw/logrotate-vault-dns`](../dmz-gw/logrotate-vault-dns)):
 
 ```bash
 sudo apt install -y logrotate    # if not already installed
 sudo nano /etc/logrotate.d/vault-dns
-# paste the config from Vaultwarden/README.md §Log Rotation → LAN Pi-hole VM
+# paste Vaultwarden/dmz-gw/logrotate-vault-dns
 
 # verify it parses cleanly (dry-run, no actual rotation)
 sudo logrotate -d /etc/logrotate.d/vault-dns
@@ -182,7 +183,7 @@ If you do an `nslookup github.com` from the Vault VM, a JSON line should appear 
 {"event_type":"vault_dns","ts":"2026-05-01T20:27:04+02:00","pi_id":1234567,"srcip":"192.168.50.3","qtype":"A","qtype_code":1,"query":"github.com","status":"forwarded","status_code":2,"blocked":false,"forward":"127.0.0.1#5335"}
 ```
 
-### 3. Wire the Wazuh agent on the Pi-hole VM
+### 3. Wire the Wazuh agent on dmz-gw
 
 Append the `<ossec_config>` block from `dns/pihole-agent.localfile.xml` to `/var/ossec/etc/ossec.conf` (the agent merges multiple `<ossec_config>` blocks at the top level). Restart:
 
@@ -243,16 +244,16 @@ If you'd rather skip this step, the alternative is to bump rule 100250's level f
 
 ### 6. Network plumbing
 
-- **OPNsense rule**: pass `192.168.50.0/24 -> 192.168.173.2` on TCP+UDP port 53. Without this the Vault VM's queries never reach Pi-hole and the alerts will be empty.
-- **Vault VM `/etc/resolv.conf`**: `nameserver 192.168.173.2`. Make it survive reboots via whatever manages networking on the VM (`/etc/network/interfaces`, netplan, systemd-resolved drop-in).
+- **OPNsense rule**: pass the Vault VM -> `DMZGW` (`192.168.55.2`) on TCP+UDP port 53 (on VLAN-DMZ), and dmz-gw's UFW allows 53 from the Vault VM. Without these the Vault VM's queries never reach Pi-hole and the alerts will be empty.
+- **Vault VM DNS**: `192.168.55.2` as the only DNS server in the VLAN-DMZ DHCP scope, so `/etc/resolv.conf` gets it on every lease (or set it statically on the VM).
 
 ### 7. Verify end-to-end
 
 ```bash
 # from the Vault VM
-nslookup github.com 192.168.173.2     # resolves normally -> rule 100251
-nslookup ads.google.com 192.168.173.2 # blocked by Pi-hole exact-deny -> rule 100252
-nslookup rivestream.xyz 192.168.173.2 # blocked by upstream (Cloudflare Family) -> rule 100253
+nslookup github.com 192.168.55.2      # on the allowlist, resolves normally -> rule 100251
+nslookup example.com 192.168.55.2     # not on the allowlist, the .* deny regex -> rule 100252
+# rule 100253 (upstream no-answer) only fires for an allowlisted name Quad9 doesn't answer: no easy test
 
 # on wazuh-home
 sudo tail -f /var/ossec/logs/alerts/alerts.json \
@@ -272,7 +273,7 @@ If you previously deployed the text-log decoder + rule chain (`pihole-dnsmasq-qu
 
 **Steps to clean up:**
 
-On the **Pi-hole VM**, edit `/var/ossec/etc/ossec.conf` and remove any old `<localfile>` blocks for `/var/log/pihole/pihole.log` and `/var/log/pihole/FTL.log` (both are gone now since the host bind mount of `/var/log/pihole` was dropped from `PiHole/docker-compose.yml` along with the text-log pipeline). Restart the agent.
+On the **host that runs the Pi-hole** (historical: the LAN Pi-hole VM), edit `/var/ossec/etc/ossec.conf` and remove any old `<localfile>` blocks for `/var/log/pihole/pihole.log` and `/var/log/pihole/FTL.log` (both are gone now since the host bind mount of `/var/log/pihole` was dropped from `PiHole/docker-compose.yml` along with the text-log pipeline). Restart the agent.
 
 On **wazuh-home**, edit `/var/ossec/etc/decoders/local_decoder.xml` and remove the two custom decoders:
 
@@ -305,15 +306,15 @@ sudo systemctl restart wazuh-manager
 - **logall_json disk usage**: `archives.json` grows fast (one line per decoded event, all clients on the LAN if you have other localfiles tailing). The default `/etc/logrotate.d/wazuh` config handles it, but worth a `du -sh /var/ossec/logs/archives/` after the first week to confirm.
 - **wazuh-archives-* index growth**: with archives ingestion enabled (step 5), the indexer also accumulates a parallel index for every decoded event. Wazuh deletes nothing by default; the retention policies in [Retention and indexer sizing](#retention-and-indexer-sizing-manager-host) cap archives at 30 days.
 - **Vault VM IP is hardcoded** in two places: `CLIENT_FILTER` near the top of `pihole-ftl-tail.py` (filters at SQL level so non-Vault events don't even hit the JSON log), and `<srcip>` in rules 100251 / 100252 / 100253 (defense-in-depth; catches a misconfiguration where the SQL filter got changed). Pin a static lease in DHCP or set a static IP on the VM to avoid drift.
-- **Pi-hole groups**: this stack relies on the LAN Pi-hole serving the Vault VM **without applying any blocklists** (Squid is the actual content gate). In Pi-hole's web UI, the Vault VM should be in a `vaultwarden-vm` group with **no adlists ticked**. See `Vaultwarden/README.md` § "Pi-hole groups, no DNS-layer blocking for the Vault VM".
+- **Pi-hole policy**: dmz-gw's Pi-hole serves only the Vault VM, so the allowlist + `.*` deny live on its **Default group** with **no adlists** (the default adlist removed). See `Vaultwarden/README.md` § "DNS-layer allowlist for the Vault VM (Pi-hole Default group)".
 - **Status code → label drift**: Pi-hole's FTL enum (`STATUS_LABELS` in the script) can shift across major versions. If you see events with `status=status-N` (raw integer fallback), Pi-hole emitted a code we don't have a label for; add it to the dict and restart the sidecar. The data is never lost: `status_code` is always the raw integer.
-- **logrotate**: handled by `/etc/logrotate.d/vault-dns`, a host-side config not checked into the repo (matches the convention used for `vaultwarden` and `bunkerweb` logrotate configs in this stack). Canonical config text lives in `Vaultwarden/README.md` § "Log Rotation → LAN Pi-hole VM". Daily rotation, keep 14 compressed, `copytruncate` so the Wazuh agent's open fd stays valid across rotations. Picked up automatically by Debian's daily `logrotate` cron / systemd timer; nothing extra to schedule.
+- **logrotate**: handled by `/etc/logrotate.d/vault-dns` on dmz-gw, repo copy [`../dmz-gw/logrotate-vault-dns`](../dmz-gw/logrotate-vault-dns) (also in `Vaultwarden/README.md` § "Log Rotation → dmz-gw VM"). Daily rotation, keep 14 compressed, `copytruncate` so the Wazuh agent's open fd stays valid across rotations. Picked up automatically by Debian's daily `logrotate` cron / systemd timer; nothing extra to schedule.
 
 ## ModSecurity events (BunkerWeb WAF)
 
 BunkerWeb's `modsec_audit.log` is JSON, but Wazuh's JSON decoder collapses its `messages[]` array (where the matched rule IDs / severities live) into one opaque string. So a sidecar on the **Vault VM** flattens each transaction into one clean line first.
 
-- `sidecar/vault/modsec-tail.py` , tails `/srv/bw-logs/modsec_audit.log` and `/srv/bw-logs/error.log`, emits flat events (`srcip`, `method`, `path`, `http_code`, `engine`, `rule_ids`, `anomaly_score`, `band`, `hostname`, `attacks`, `rule_msgs`, `matched_in`, `unique_id`, `blocked`, `client_name`, `client_version`, `user_agent`, plus the full record, see below) to `/var/log/modsec-events/events.log`. Runs as a dedicated unprivileged **`modsectail`** user (least privilege on the crown-jewels VM; the Pi-hole sidecar runs as root only because it reads a root-owned DB on a less-sensitive box). Byte-offset state for gap-free resume, IPv4/IPv6, stdlib only, no shell-out.
+- `sidecar/vault/modsec-tail.py` , tails `/srv/bw-logs/modsec_audit.log` and `/srv/bw-logs/error.log`, emits flat events (`srcip`, `method`, `path`, `http_code`, `engine`, `rule_ids`, `anomaly_score`, `band`, `hostname`, `attacks`, `rule_msgs`, `matched_in`, `unique_id`, `blocked`, `client_name`, `client_version`, `user_agent`, plus the full record, see below) to `/var/log/modsec-events/events.log`. Runs as a dedicated unprivileged **`modsectail`** user (least privilege on the crown-jewels VM; the Pi-hole sidecar runs as root only because it reads a DB owned by poduser's container user on a less-sensitive box). Byte-offset state for gap-free resume, IPv4/IPv6, stdlib only, no shell-out.
 - `sidecar/vault/modsec-tail.service` , hardened systemd unit.
 - `modsec/vault-modsec-agent.localfile.xml` , agent tails the events log.
 - `modsec/manager-modsec-rules.xml` , rules 100300 (base, L0) / 100301 (band=none, L3) / 100302 (band=low|mid, L7) / 100303 (band=high, L11) / 100304 (response flagged, `outbound_score` > 0, L12) / 100305 (a real Bitwarden client blocked, L12); and for `bw_deny` events 100320 (base, L0) / 100321 (every plugin denial, L3, no Discord).
@@ -362,7 +363,9 @@ sudo zgrep -hF '<Audit ID>' /srv/bw-logs/modsec_audit.log* | jq '.transaction.me
 
 ## fail2ban bans (all hosts)
 
-Every home VM running the sshd jail (vault, manager, pihole) tails its own `/var/log/fail2ban.log`; the manager decodes it and rule 100401 fires on a ban. The edge VPS runs fail2ban too but has no Wazuh agent, so its bans aren't shipped, the most internet-exposed host is the one gap in this picture.
+Every host runs an sshd jail on its real SSH port (the Proxmox host too, since 2026-11-29, with rsyslog for `/var/log/auth.log`), and every agent tails its own `/var/log/fail2ban.log` (the manager in its own `ossec.conf`). The manager decodes it and rule 100401 fires on a ban. One channel, #fail2ban in the General category, for all of them; the message's Agent field says which host banned.
+
+Test without locking anyone out: on any host, `sudo fail2ban-client set sshd banip 192.0.2.1` (a documentation address) → one #fail2ban message; then `sudo fail2ban-client set sshd unbanip 192.0.2.1`. A real one: three SSH logins as a user that doesn't exist (`ssh -o PubkeyAuthentication=no -o BatchMode=yes testuser@<host>`) within 10 minutes, from an address you can afford to have banned for an hour (a VPN).
 
 - `fail2ban/fail2ban-agent.localfile.xml` , the `<localfile>` (add to every agent).
 - `fail2ban/manager-fail2ban-decoder.xml` , custom `fail2ban-file` decoder. The **built-in** fail2ban decoder only handles syslog-delivered fail2ban (`program_name=fail2ban`); this stack tails the dedicated log, whose lines the built-in doesn't match (confirmed via `wazuh-logtest`). The prematch anchors on the `[pid]: LEVEL [jail]` structure, NOT the word "fail2ban", which the syslog pre-decoder strips as the program token. Captures jail / `f2b_action` / srcip (IPv4 + IPv6). It's `f2b_action` not `action` because `action` is a reserved Wazuh static field that a rule can't match with `<field>`.
@@ -372,7 +375,7 @@ Discord fires on every ban (100401).
 
 ## Config files kept by upgrades (dpkg, all hosts)
 
-The nightly update scripts on the Vault VM and the Pi-hole VM upgrade with dpkg's `--force-confdef --force-confold`: when a package ships a new version of a config file that was edited locally (`squid.conf`, `sudoers`, ...), dpkg keeps ours and saves the package's version next to it as `<file>.dpkg-dist`, instead of stopping at its keep-or-replace prompt. dpkg logs each such decision to `/var/log/dpkg.log`:
+The nightly update scripts (every host except the Proxmox host, which only checks) upgrade with dpkg's `--force-confdef --force-confold`: when a package ships a new version of a config file that was edited locally (`squid.conf`, `sudoers`, ...), dpkg keeps ours and saves the package's version next to it as `<file>.dpkg-dist`, instead of stopping at its keep-or-replace prompt. dpkg logs each such decision to `/var/log/dpkg.log`:
 
 ```
 2026-10-10 04:20:01 conffile /etc/squid/squid.conf keep
@@ -408,27 +411,35 @@ Rules **506** (agent stopped) and **503** (agent started) are deliberately **not
 
 Test: on any agent VM, `sudo systemctl stop wazuh-agent`, wait about 16 minutes → one message in #agents; then `sudo systemctl start wazuh-agent`.
 
-## Maintenance report of the other hosts (Pi-hole VM, wazuh-home, VPS)
+## Maintenance report of the other hosts (LAN Pi-hole VM, wazuh-home, dmz-gw, nids-home, VPS, Proxmox)
 
-The nightly `main.sh` on the Pi-hole VM, `wazuh-home` and the edge VPS ends every run with **one JSON line** in `/var/log/maint-status.jsonl` (`event_type=host_maint`, `role` = `pihole` / `wazuh` / `vps`). The same small block of shell sits near the top of all three scripts. It's simpler than the Vault VM's multi-phase pipeline below because each of these runs is one script:
+The nightly `main.sh` on the LAN Pi-hole VM, `wazuh-home`, dmz-gw, nids-home, the edge VPS and the Proxmox host ends every run with **one JSON line** in `/var/log/maint-status.jsonl` (`event_type=host_maint`, `role` = `pihole` / `wazuh` / `dmzgw` / `nids` / `vps` / `pve`). The same small block of shell sits near the top of every one of these scripts, together with the same root check, script lock and apt-lock wait. Every one of them logs locally to `/srv/logs` and TrueNAS pulls the files over SFTP as `fetcher` (since 2026-11-26 no host mounts the TrueNAS share any more, so a TrueNAS outage can't affect a run). It's simpler than the Vault VM's multi-phase pipeline below because each of these runs is one script:
 
 | Field | Meaning |
 |---|---|
 | `status` / `maint_sev` | `ok` (info), `degraded` (a step failed, the run went on) or `fail` (the run stopped early, or Pi-hole was left down); `maint_sev` is what the rules match, `status` being a static Wazuh field |
 | `errors` | `;`-separated list of what went wrong; an unexpected exit is reported as "run stopped early (exit N) during: <step>" by an EXIT trap |
+| `fail_detail` | on degraded / fail only: the real error lines from the end of the run's logs (apt/dpkg `E:` / `W:` lines, `dpkg:` errors, whole-word error / failed), `" | "`-joined, max 6 lines; shown on Discord as **Details from the log** |
 | `apt_count` / `apt_upgraded` | packages about to be upgraded, captured right after `apt-get update` (held ones left out) |
 | `held_updates` | held packages with a newer version waiting, e.g. `wazuh-manager → 4.14.9-1` on wazuh-home: the cue for [`UPGRADE.md`](UPGRADE.md) |
-| `reboot` | `not needed` or `rebooting (<reason>)` |
-| `images_updated`, `pull_failures`, `containers` | Pi-hole VM only |
+| `reboot` | `not needed` or `rebooting (<reason>)`; on Proxmox `not needed (running <kernel>)` or `needed: running <kernel>, installed <kernel>` |
+| `images_updated`, `images_detail`, `pull_failures`, `containers`, `gravity` | LAN Pi-hole VM and dmz-gw only; `images_detail` is old → new version per image, from the image labels (short image ID when there's no label) |
+| `listbugs_pins` | VPS and dmz-gw (the Vault VM has its own pipeline with the same field): packages apt-listbugs holds back over an open critical/grave Debian bug, as `pkg (#bug: title)`. Shown as **📌 Held back by apt-listbugs**. The night apt-listbugs stops an upgrade, the script retries once without the pinned package and the run is degraded; on later nights the pin is only listed |
+| `nginx_updated` | VPS only, when nginx was upgraded: old → new version. Shown as **nginx updated**, with an @. Every night the VPS script also checks `nginx -t` and that nginx is running; a failure makes the run degraded |
+| `logs` | no longer written: it reported the TrueNAS-share fallback of the old share-mounting scripts. `custom-discord.py` still shows it if a line carries it |
+| `geoip` | wazuh-home only |
+| `mode`, `apt_pending` | Proxmox only: `mode=check`, the host is never upgraded by the script, so `apt_count` / `apt_pending` are the packages **waiting** for a manual upgrade in the GUI |
 
 On a reboot the line is written first and the script waits 10 s (15 s on `wazuh-home`, which has to process its own line and post it) before rebooting, so it's shipped before the agent stops.
 
 - `maintenance/host-maint.localfile.xml` , the `<localfile>` (json) for `/var/log/maint-status.jsonl`, on each of those hosts (on `wazuh-home` in the manager's own `ossec.conf`).
 - `maintenance/logrotate-maint-status` , `/etc/logrotate.d/maint-status` on each host (monthly, `copytruncate`).
 - `maintenance/manager-host-maint-rules.xml` , 100510 (base, L0) / 100511 (ok, L3) / 100512 (degraded or fail, L11).
-- `integrations/manager-discord-integration.xml` , the `rule_id 100511,100512` block. `custom-discord.py` posts to the `#maintenance` channel of the host's Discord category (webhook keys `maintenance-pihole`, `maintenance-wazuh`, `maintenance-vps`; until a key is set, that host's report goes to the Vault VM's #maintenance). Same look as the Vault VM's report: 🟢 ok, 🔵 ok with updated Pi-hole images, 🟠 degraded, 🔴 fail; @ on degraded / fail and on updated images.
+- `integrations/manager-discord-integration.xml` , the `rule_id 100511,100512` block. `custom-discord.py` posts to the `#maintenance` channel of the host's Discord category (webhook keys `maintenance-pihole`, `maintenance-wazuh`, `maintenance-vps`, `maintenance-dmzgw`, `maintenance-nids`, `maintenance-pve`; nids-home's report also has a Pi EEPROM field; until a key is set, that host's report goes to the Vault VM's #maintenance). Same look as the Vault VM's report: 🟢 ok, 🔵 ok with updated container images (Pi-hole VM, dmz-gw), a new nginx on the VPS or a new Squid on dmz-gw, 🟠 degraded, 🔴 fail; @ on degraded / fail, on updated images and on an nginx or Squid update.
 
-The VPS already writes the line, but it has no Wazuh agent yet, so its report starts once the agent is installed (after `wazuh-home` moves to its own VLAN).
+Every one of these hosts has its agent and the localfile now (the Proxmox host since 2026-11-28, the VPS since 2026-11-29), so every report reaches Discord.
+
+Each script also sets the `wazuh-agent` apt hold again right before `apt-get update` when it's missing: a remote (WPK) agent upgrade from `wazuh-home` installs the package with `dpkg`, which drops the hold (see [`UPGRADE.md`](UPGRADE.md)). It's idempotent and silent when the hold is there; a failure to set it is a run error.
 
 ## Maintenance run summary (Vault VM `main.sh`)
 
@@ -449,25 +460,107 @@ The run rules match a **derived `vw_sev`** field (`info`/`warn`), NOT `status`: 
 - `integrations/manager-discord-integration.xml` , the `<integration>` blocks (one per source, scoped by group / rule_id / level) for the manager's `ossec.conf`.
 - `integrations/discord-webhooks.json.example` , template for `/var/ossec/integrations/discord-webhooks.json`: every webhook key plus `mention`. Copy it there, fill in the real URLs, `sudo chown root:wazuh` and `sudo chmod 0640` it, then check it with `sudo python3 -m json.tool <file> >/dev/null && echo JSON OK`. A key left on its placeholder just stays quiet.
 
-Gotcha baked into the script: Discord's API is Cloudflare-fronted and **403s the default `Python-urllib` User-Agent**, so `send_discord` sets a `DiscordBot (...)` UA. The manager needs egress to `discord.com:443`. It also has to resolve `discord.com` **without the Pi-hole**: on 2026-10-17 the Pi-hole VM's nightly reboot took DNS down for the LAN right as its own report fired, and the post died with `Temporary failure in name resolution` (in `/var/ossec/logs/ossec.log`, `wazuh-integratord`). Any alert raised while Pi-hole is down, the #agents one about the Pi-hole VM included, would be lost the same way. So `wazuh-home` resolves like the Pi-hole VM itself, `/etc/resolv.conf` pinned:
+Gotcha baked into the script: Discord's API is Cloudflare-fronted and **403s the default `Python-urllib` User-Agent**, so `send_discord` sets a `DiscordBot (...)` UA. The manager needs egress to `discord.com:443`. It also has to resolve `discord.com` **without the Pi-hole**: on 2026-10-17 the Pi-hole VM's nightly reboot took DNS down for the LAN right as its own report fired, and the post died with `Temporary failure in name resolution` (in `/var/ossec/logs/ossec.log`, `wazuh-integratord`). Any alert raised while Pi-hole is down, the #agents one about the Pi-hole VM included, would be lost the same way. So `wazuh-home` never uses the Pi-hole:
 
-```
-# /etc/resolv.conf
-nameserver 1.1.1.3
-options edns0 trust-ad
-search localdomain
+- Its **DHCP static mapping in OPNsense** (VLAN 30) hands out Quad9 (`9.9.9.9`) and Cloudflare (`1.1.1.3`) as its DNS servers, so dhcpcd writes those into `/etc/resolv.conf` on every lease.
+- An OPNsense rule lets `WAZUH` reach the `DNS_Providers` alias on port 53, and nothing else on port 53.
+
+Until the move to VLAN 30 (2026-11-28) it was done on the VM instead: `/etc/resolv.conf` pinned to `1.1.1.3` with `nohook resolv.conf` in `/etc/dhcpcd.conf`, so DHCP couldn't put the Pi-hole back. That line is now commented out (`#nohook resolv.conf`), so the mapping above is the one place to change. Lesson from that time, still true for any dhcpcd change: dhcpcd only reads its config at start, so restart it (or reboot) after editing `/etc/dhcpcd.conf`, and check `resolv.conf` once more after a reboot. On 2026-10-17 a dhcpcd that was still running with the old config rewrote `resolv.conf` with no nameserver at all at the next shutdown, and every Discord post failed until the file was fixed.
+
+Check: `cat /etc/resolv.conf` shows the two public resolvers, and `getent hosts discord.com` answers.
+
+## Host hardening (same set as the Vault VM)
+
+Repo copies in [`host-hardening/`](host-hardening/), as deployed:
+
+| Machine path | Repo copy | What |
+|---|---|---|
+| `/etc/ssh/sshd_config` | [`host-hardening/sshd_config-wazuh`](host-hardening/sshd_config-wazuh) | the Vault VM's file with `AllowUsers siem fetcher`: port 2222, keys only, no root login, SHA-2 MACs, no forwarding, `fetcher` SFTP-only |
+| `/etc/fail2ban/jail.local` | [`host-hardening/jail-wazuh.local`](host-hardening/jail-wazuh.local) | `sshd` jail on the real port (2222) |
+| `/etc/modprobe.d/` (five files) | [`host-hardening/`](host-hardening/) | the same five module files as the Vault VM, VPS and dmz-gw (80 `install` lines); the four per-vulnerability files plain (their comments are repo-only), `attack-surface.conf` as the full file |
+| `/etc/sysctl.d/90-attack-surface.conf` | [`host-hardening/sysctl-wazuh.conf`](host-hardening/sysctl-wazuh.conf) | io_uring off |
+| `/etc/sudoers.d/50-hardening` | [`host-hardening/sudoers-hardening`](host-hardening/sudoers-hardening) | sudo's own log in `/var/log/sudo.log`, password valid 5 minutes (installed through `visudo -cf` on a temp copy, mode 0440) |
+| `/etc/logrotate.d/sudo-log` | [`host-hardening/logrotate-sudo-log`](host-hardening/logrotate-sudo-log) | rotates `sudo.log` monthly, 12 kept |
+
+Also as on the Vault VM: `/dev/shm` mounted `noexec,nosuid,nodev` (fstab line `tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0`, the installer's cdrom line commented out, `findmnt --verify` clean), and `libpam-tmpdir`, `debsums`, `debsecan` installed (debsecan pulls in exim4). `apt-listbugs` comes once `scripts/main.sh` retries around it like the Vault VM's update script.
+
+### UFW
+
+Default deny in, allow out. The Wazuh API (55000) gets no rule on purpose:
+it listens on all addresses, but only the dashboard uses it, through
+`https://127.0.0.1` (`url` in `wazuh.yml`), and loopback is always allowed.
+Syslog has no login, so 514 only accepts OPNsense:
+
+```bash
+sudo apt install -y ufw
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 2222/tcp comment 'SSH'
+sudo ufw allow 443/tcp comment 'Wazuh dashboard'
+sudo ufw allow 1514/tcp comment 'Wazuh agents'
+sudo ufw allow 1515/tcp comment 'Wazuh agent enrollment'
+sudo ufw allow from <opnsense-ip> to any port 514 proto udp comment 'OPNsense syslog'
+sudo ufw --force enable
 ```
 
-plus `nohook resolv.conf` in `/etc/dhcpcd.conf`, so DHCP doesn't put `192.168.173.2` back. **Restart dhcpcd (or reboot) right after adding `nohook`, then write `resolv.conf` and check it once more after a reboot.** dhcpcd only reads its config at start: on 2026-10-17 the copy that was already running still had the hook, and at the next shutdown it rewrote `resolv.conf` with no nameserver at all. wazuh-home came back resolving nothing (`nslookup` falling back to `127.0.0.1`), and every Discord post failed with `Temporary failure in name resolution` until the file was fixed.
+Checks: `sudo ufw status verbose`; `curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:55000/`
+gives `401` (API up locally); `sudo /var/ossec/bin/agent_control -l` shows
+every agent `Active`; `sudo journalctl -k --since "-5min" | grep 'UFW BLOCK'`
+shows nothing legitimate. `<opnsense-ip>` is OPNsense's address on this host's
+network, the same one `rsyslog-opnsense.conf` accepts.
+
+### Agent enrolment password
+
+authd (1515) only enrols an agent that gives the enrolment password,
+so a machine that reaches 1515 can't register a fake agent and push
+made-up events (set 2026-11-27; before that anything reaching 1515
+could enrol). The password lives only in Bitwarden and on the
+manager, never in the repo:
+
+```bash
+openssl rand -base64 24          # save it in Bitwarden first
+sudo -v
+read -rsp 'Password: ' P && echo "$P" | sudo tee /var/ossec/etc/authd.pass > /dev/null && unset P; echo
+sudo chown root:wazuh /var/ossec/etc/authd.pass && sudo chmod 640 /var/ossec/etc/authd.pass
+sudo sed -i 's#<use_password>no</use_password>#<use_password>yes</use_password>#' /var/ossec/etc/ossec.conf
+sudo systemctl restart wazuh-manager
+sudo grep -i 'authd.pass' /var/ossec/logs/ossec.log | tail -1   # "Using password specified on file: etc/authd.pass"
+```
+
+Agents already enrolled keep working: the password is only checked
+at enrolment, after that an agent uses its key over 1514. A new agent
+(or one whose key was removed on the manager) enrols with the password:
+the install command from the dashboard's Deploy new agent page needs
+`WAZUH_REGISTRATION_PASSWORD='<password>'` next to `WAZUH_MANAGER`
+(add it if the generated command doesn't have it). Two traps seen on the
+real installs: `sudo` drops an **exported** variable (the VPS, 2026-11-29:
+enrolment failed with "Invalid password"), so put it on the same command
+line after `sudo`; and type it with `read -rsp 'Password: ' WAZUH_REGISTRATION_PASSWORD`
+first so it never lands in the shell history. If the agent is already
+installed, the other way: write the password into the agent's
+`/var/ossec/etc/authd.pass` (`640 root:wazuh`), restart the agent once,
+check it's Active, then delete the file.
+Because of the password, the OPNsense agent rules keep 1514 and 1515
+open together (`Wazuh_Agent_Ports`).
+
+`fetcher` (no password, no `users` group, its key line with
+`from="<truenas-ip>",restrict`, SFTP-only through the `Match` block) is in place
+since 2026-11-25: TrueNAS pulls this host's nightly logs from `/srv/logs`,
+like every other host's (it pushed them to the TrueNAS share over SMB until
+the move to VLAN 30, 2026-11-28).
+
+Tailscale was removed from this host on 2026-11-25: it answered through
+`tailscale0`, so Discord alert links to the dashboard's LAN IP hung on
+Tailscale devices. Remote admin now goes through OPNsense's subnet route.
 
 ## OS updates (manager host)
 
-`scripts/main.sh` keeps `wazuh-home` itself patched, deployed as `/root/wazuh/main.sh` and run by root's cron at **03:30** (`scripts/root_crontab.txt`), first of the nightly runs so the manager is back before the other hosts' events arrive. It waits for the apt/dpkg lock, checks that the TrueNAS log share (`/mnt/truenas-logs`) is mounted, then runs `dpkg --configure -a`, `apt-get update`, openssh-server first, `full-upgrade`, `autoremove --purge` and `clean`, logging to `/mnt/truenas-logs/wazuh/system/system-autoupdate-<date>.log` (30 days kept). It reboots only when the update needs it: a package wrote `/var/run/reboot-required`, or `needrestart -b -k` reports a newer kernel installed than the one running. On Debian a kernel update doesn't reliably write the flag file, so **install `needrestart`** (`sudo apt install needrestart`); it also restarts services still running old libraries right after each apt run (`NEEDRESTART_MODE=a`), which is what makes skipping the reboot safe. Without it the script falls back to the flag file only.
+`scripts/main.sh` keeps `wazuh-home` itself patched, deployed as `/root/wazuh/main.sh` and run by root's cron at **03:30** (`scripts/root_crontab.txt`), first of the nightly runs so the manager is back before the other hosts' events arrive. It waits for the apt/dpkg lock, then runs `dpkg --configure -a`, `apt-get update`, openssh-server first, `full-upgrade`, `autoremove --purge` and `clean`, logging to `/srv/logs/system/system-autoupdate-<date>.log` (30 days kept, world-readable). TrueNAS's `truenas-script.sh` pulls that file every night as `fetcher` over SFTP (port 2222) into `Logs/wazuh/system/`; wazuh-home mounts nothing (it pushed to an SMB share until 2026-11-26). It reboots only when the update needs it: a package wrote `/var/run/reboot-required`, or `needrestart -b -k` reports a newer kernel installed than the one running. On Debian a kernel update doesn't reliably write the flag file, so **install `needrestart`** (`sudo apt install needrestart`); it also restarts services still running old libraries right after each apt run (`NEEDRESTART_MODE=a`), which is what makes skipping the reboot safe. Without it the script falls back to the flag file only.
 
 - **The Wazuh packages are held** (`wazuh-manager`, `wazuh-indexer`, `wazuh-dashboard`, `filebeat`), so `full-upgrade` lists them as kept back and skips them. Upgrade them by hand with [`UPGRADE.md`](UPGRADE.md).
-- **Edited config files are kept** (`--force-confdef --force-confold`, same as the Vault VM and Pi-hole VM scripts), so an edited file never stops the run at dpkg's prompt. The new default lands next to it as `.dpkg-dist`, and since the manager reads its own `/var/log/dpkg.log`, that also posts the 📝 #config-files message (rule 100601).
+- **Edited config files are kept** (`--force-confdef --force-confold`, same as the other hosts' scripts), so an edited file never stops the run at dpkg's prompt. The new default lands next to it as `.dpkg-dist`, and since the manager reads its own `/var/log/dpkg.log`, that also posts the 📝 #config-files message (rule 100601).
 - **It refreshes the indexer's GeoIP database** (`geoipupdate` into `/var/lib/GeoIP`, copied into the indexer when it differs, then an indexer restart only if there's no reboot), see [GeoIP database](#geoip-database-manager-host).
-- Each run ends with one status line that becomes the nightly report in **#maintenance of the Wazuh category** (see [Maintenance report of the other hosts](#maintenance-report-of-the-other-hosts-pi-hole-vm-wazuh-home-vps)); the full log stays on TrueNAS.
+- Each run ends with one status line that becomes the nightly report in **#maintenance of the Wazuh category** (see [Maintenance report of the other hosts](#maintenance-report-of-the-other-hosts-lan-pi-hole-vm-wazuh-home-dmz-gw-nids-home-vps-proxmox)); the full log stays on TrueNAS.
 
 Deploy:
 
@@ -618,7 +711,7 @@ Cluster health shows **yellow**, not green: three `.opendistro-*` system indices
 |---|---|---|
 | "Invalid username or password" with the right password | Indexer heap full (`circuit_breaking_exception` in `journalctl -u wazuh-dashboard`) | Restart indexer, wait, restart dashboard; then check shards and that both policies exist |
 | 0 new alerts, Filebeat log says "maximum shards open" | 1000-shard limit | Check the policies exist and are attached; delete old indices |
-| `curl 192.168.173.10:9200` returns HTTP 000 | Indexer bound to loopback | Use `https://127.0.0.1:9200` |
+| `curl 192.168.30.2:9200` returns HTTP 000 | Indexer bound to loopback | Use `https://127.0.0.1:9200` |
 
 Leave `/var/ossec/queue/vd` alone (about 11 GB): it's the CVE database for vulnerability detection. If more than 180 days of alerts are ever wanted, change the Wazuh index template from 3 shards to 1 per index first; not done yet.
 

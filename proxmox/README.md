@@ -2,7 +2,7 @@
 
 The Proxmox VE node the VMs in this repo run on: a single node with the OS and all VM disks on a ZFS mirror of two NVMe SSDs. The firewall (OPNsense) is not on it, it runs on its own separate box.
 
-Clean shutdown and VM start order (guest agent, shutdown hooks, `--startup order`) are in the top-level [README](../README.md), section "Proxmox: clean shutdown and start order".
+Clean shutdown of the VMs (guest agent, shutdown hooks) is in the top-level [README](../README.md), section "Proxmox: clean shutdown and start order"; the start order itself is [below](#vm-start-and-shutdown-order).
 
 ---
 
@@ -49,7 +49,89 @@ ZFS uses spare RAM as a read cache (the ARC), and by default it can grow to half
 options zfs zfs_arc_max=3221225472
 ```
 
+Repo copy as deployed: [`zfs.conf`](zfs.conf).
+
 After changing it: `update-initramfs -u -k all` and reboot (or write the value to `/sys/module/zfs/parameters/zfs_arc_max` to apply it live). Check with `pve-overview` (ZFS ARC line) or `arc_summary`.
+
+### Time (chrony)
+
+The host takes its time from OPNsense, preferred over any other source in `/etc/chrony/chrony.conf` (`prefer`):
+
+```bash
+# /etc/chrony/sources.d/local-opnsense.sources
+server 192.168.20.1 iburst prefer
+```
+
+Repo copy as deployed: [`chrony-local-opnsense.sources`](chrony-local-opnsense.sources). OPNsense serves NTS-secured time from public servers through chrony (see [`../opnsense/README.md`](../opnsense/README.md)); the host itself talks plain NTP to it. The address is OPNsense on the host's management VLAN: when the management interface moves to another VLAN, this line moves with it (OPNsense's address in the new VLAN), because the firewall only answers NTP on the VLAN the host is in. After changing it: `chronyc reload sources`, then `chronyc sources` shows it with `^*`.
+
+---
+
+## Network (management VLAN 20)
+
+Since 2026-11-28 the host's management address is in the management VLAN (VLAN 20), not the LAN. `vmbr0` stays the VLAN-aware bridge for the VMs; the host's own address sits on its VLAN 20 sub-interface:
+
+```text
+# /etc/network/interfaces (the host's part)
+auto vmbr0.20
+iface vmbr0.20 inet static
+        address 192.168.20.10/24
+        gateway 192.168.20.1
+```
+
+`/etc/hosts` has `192.168.20.10 pve-home.localdomain pve-home` (the cluster service doesn't start if the hostname doesn't resolve to the host's own address).
+
+**Static, not DHCP.** The first move kept `inet dhcp`, and the host lost its address about an hour later: after `ifreload -a`, dhclient took the lease but didn't stay running (AppArmor also blocks its logging), so nothing renewed the 2-hour lease. A hypervisor shouldn't depend on a DHCP client anyway. The DHCP static mapping for 192.168.20.10 stays in OPNsense: it reserves the address and gives Unbound the `pve-home` name.
+
+**DNS**, written by hand in `/etc/resolv.conf` (with a static address nothing rewrites it):
+
+```text
+search localdomain
+nameserver 192.168.25.2
+nameserver 9.9.9.9
+nameserver 1.1.1.3
+```
+
+The Pi-hole first, then Quad9 and Cloudflare as a fallback, so the host still resolves when the Pi-hole VM is down (host upgrades are done with every VM stopped). An OPNsense rule on VLAN 20 lets `PVE` reach the `DNS_Providers` alias on port 53 for that.
+
+**Changing the network from a remote session**: apply it with an automatic rollback, so a mistake undoes itself instead of locking you out. Back up `/etc/network/interfaces` first, edit it, then:
+
+```bash
+systemd-run --unit=netchange bash -c 'ifreload -a; sleep 120; ping -c 3 -W 2 9.9.9.9 >/dev/null || { cp /root/interfaces.bak /etc/network/interfaces; ifreload -a; }'
+```
+
+Check the result within the two minutes; the unit restores the backup when the check fails. The check pings an internet address, **not the gateway**: VLAN 20's block rule for private ranges also drops pings to 192.168.20.1, so a gateway ping fails on a working network (that made the first try roll back for nothing).
+
+**GUI certificate**: signed by the homelab root CA, made on TrueNAS with `generate_cert2.sh pve-home --ip 192.168.20.10 --ip <pve tailscale ip>` ([`../HTTPS Generator/`](../HTTPS%20Generator/)), uploaded in **pve-home > System > Certificates**. The host keeps its own Tailscale, so it's reachable by name from the admin devices too.
+
+---
+
+## VM start and shutdown order
+
+Proxmox starts the VMs set to *Start at boot* in ascending order and shuts them down in reverse. Set on 2026-11-29:
+
+| Order | VM | Wait before the next | Why here |
+| --- | --- | --- | --- |
+| 1 | TrueNAS | 60 s | first up, last down: it hosts Forgejo and the storage, and the delay lets it finish starting |
+| 2 | Pi-hole VM | 30 s | DNS for the LAN and the other internal VLANs |
+| 3 | dmz-gw | 30 s | the Vault VM's DNS and Squid, so it must be up before the Vault VM |
+| 4 | wazuh-home | 60 s | the SIEM is up before the Vault VM, so the Vault VM's boot events arrive right away |
+| 5 | Vault VM | 30 s | needs dmz-gw; on shutdown it stops first, while its DNS and proxy are still up |
+
+Every VM keeps the default shutdown timeout (180 s) before Proxmox forces it off. VMs that don't start at boot have no order. A new VM that starts at boot gets its own place in this table.
+
+Set it in the GUI (*VM > Options > Start/Shutdown order*, double-click to edit) or from the host shell, for example:
+
+```bash
+qm set <vmid> --startup order=3,up=30
+```
+
+Check every VM's value at once (the plain `grep` on `/etc/pve/qemu-server/*.conf` also prints each snapshot's old copy):
+
+```bash
+for id in $(qm list | awk 'NR>1 {print $1}'); do echo "$id $(qm config $id | grep -E '^(name|startup):' | tr '\n' ' ')"; done
+```
+
+The order only matters when the whole host boots or shuts down.
 
 ---
 
@@ -58,6 +140,76 @@ After changing it: `update-initramfs -u -k all` and reboot (or write the value t
 SMT stays on, and the CPU leaks data between the two threads of one core (L1TF, MDS, MMIO Stale Data). So the internet-facing VM (Vaultwarden) gets one physical core to itself, and every other VM is pinned to the rest. Why, the CPU layout, the `qm set` commands and the rule for new VMs: [`cpu-affinity.md`](cpu-affinity.md).
 
 ---
+
+## Nightly update check
+
+The hypervisor is never upgraded automatically: updates are done by hand in the GUI (**pve-home > Updates > Refresh**, then **Upgrade**, which runs `apt dist-upgrade`). Old kernels are cleaned about once a month with `apt autoremove --purge`.
+
+[`main.sh`](main.sh) runs every night and only **checks**, the same pattern and the same status line as the other hosts' nightly scripts:
+
+1. Waits for the apt/dpkg lock. Logs go to the local, world-readable `/srv/logs/system/`; the host mounts nothing.
+2. Logs `pveversion`, sets the `wazuh-agent` apt hold again if a remote agent upgrade dropped it, runs `apt-get update` and lists every package waiting for an upgrade. The report shows each one as `name installed -> new` (for example `krb5-locales 1.21.3-5+deb13u1 -> 1.21.3-5+deb13u2`), split over up to three Discord fields; anything past that is counted, the full list is in the log. **Held packages are not in that list**: the GUI upgrade skips them, so a newer `wazuh-agent` shows under "Held packages with an update" instead (the cue for [`UPGRADE.md`](../Vaultwarden/wazuh-home/UPGRADE.md)), like on the other hosts.
+3. Says whether a reboot is pending: the newest installed `/boot/vmlinuz-*-pve` isn't the running kernel (an upgrade was done but not rebooted yet).
+4. Writes one JSON status line to `/var/log/maint-status.jsonl` with `role=pve` and `mode=check`, so the Discord report shows **updates waiting** instead of "upgraded". The host's Wazuh agent ships it to Discord (#maintenance of the Proxmox category).
+
+Logs: `/srv/logs/system/pve-apt-check-YYYY-MM-DD.log`, 30-day retention. TrueNAS pulls each day's log at 05:45 as the SFTP-only `fetcher` ([`../Vaultwarden/scripts/truenas_scripts/truenas-script.sh`](../Vaultwarden/scripts/truenas_scripts/truenas-script.sh), `PVE_*` block) into its own `pve/system` folder.
+
+Install on the host (as root):
+
+```bash
+mkdir -p /root/pve
+install -m 700 -o root -g root main.sh /root/pve/main.sh
+touch /var/log/maint-status.jsonl
+install -m 644 ../Vaultwarden/wazuh-home/maintenance/logrotate-maint-status /etc/logrotate.d/maint-status
+```
+
+Then replace the cron line with the one in [`root_crontab.txt`](root_crontab.txt), and add the `<localfile>` from [`host-maint.localfile.xml`](../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml) to the Wazuh agent (below).
+
+---
+
+## Wazuh agent
+
+Agent `pve-home` (installed 2026-11-28, after the manager moved to its own VLAN), same steps as every other host:
+
+1. In the GUI shell (**pve-home > Shell**), run the install command from the Wazuh dashboard (*Agents > Deploy new agent*: Linux DEB amd64, the manager's address, the agent name). Install `lsb-release` first (`apt install lsb-release`): the agent's install script needs it and Proxmox doesn't ship it. If the first attempt failed half-way, `dpkg --purge wazuh-agent` before trying again.
+2. Keep the enrolment password out of the shell history: type it with `read -rsp` into a variable, or start the line with a space (`HISTCONTROL=ignoreboth`). Remove a line that slipped in with `history -d <n>`. If the agent is already installed, the password can also go into `/var/ossec/etc/authd.pass` (`640 root:wazuh`) for one restart; delete that file afterwards.
+3. Add the Wazuh apt repository (so the nightly check sees new agent versions), then `apt-mark hold wazuh-agent`.
+4. Append [`host-maint.localfile.xml`](../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml) to `/var/ossec/etc/ossec.conf`, `systemctl restart wazuh-agent`.
+
+OPNsense lets `PVE` reach wazuh-home on 1514 and 1515 (`Wazuh_Agent_Ports`). Check on wazuh-home: `/var/ossec/bin/agent_control -l` lists `pve-home` as Active. Upgrades come from the manager like for every agent ([`UPGRADE.md`](../Vaultwarden/wazuh-home/UPGRADE.md)).
+
+---
+
+## TrueNAS log pull (`fetcher`)
+
+pve-home mounts nothing: TrueNAS pulls the nightly log from `/srv/logs` as
+`fetcher`, the same way as from every VM.
+
+- `fetcher`: no password, not in the `users` group, key line
+  `from="<truenas-ip>",restrict ssh-ed25519 ...` in
+  `/home/fetcher/.ssh/authorized_keys`.
+- [`sshd_config-pve`](sshd_config-pve) is `/etc/ssh/sshd_config`: Proxmox's
+  own file edited in place: port 2222 like every other host, root by key
+  only (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`),
+  no X11 forwarding, the (empty) `sshd_config.d` include off, and the
+  `Match User fetcher` block at the end (SFTP only, no forwarding).
+  `/root/.ssh/authorized_keys` holds the admin key plus Proxmox's own
+  `root@pve-home` RSA key (the host's key for SSH to itself; keep it).
+- At the move to the management VLAN (2026-11-28) only `PVE_HOST` in
+  TrueNAS's `truenas-script.env` (and its known host key) changed; the
+  firewall rule for TrueNAS to the host (2222) uses the `PVE` alias.
+
+## fail2ban
+
+Like every other host since 2026-11-29: an sshd jail on the real port, its bans shipped to Wazuh (#fail2ban on Discord).
+
+```bash
+apt install fail2ban rsyslog
+```
+
+rsyslog is there for `/var/log/auth.log`, the file the jail reads (Proxmox only logs to the journal by default). `/etc/fail2ban/jail.local` = [`jail-pve.local`](jail-pve.local) (port 2222, 3 tries in 10 minutes, banned for 1 hour), then `systemctl enable fail2ban && systemctl restart fail2ban`. The Wazuh agent tails `/var/log/fail2ban.log` with the block from [`fail2ban-agent.localfile.xml`](../Vaultwarden/wazuh-home/fail2ban/fail2ban-agent.localfile.xml) appended to `/var/ossec/etc/ossec.conf`.
+
+Checks: `fail2ban-client status sshd` lists `/var/log/auth.log`; `fail2ban-client set sshd banip 192.0.2.1` posts to #fail2ban and shows up in `nft list ruleset | grep f2b`; then `fail2ban-client set sshd unbanip 192.0.2.1`. Bans block the SSH port only, so a ban never takes the GUI or the VMs with it.
 
 ## pve-overview
 
@@ -69,7 +221,7 @@ What it shows, top to bottom:
 - **Host memory**: total / used / available, with the ZFS ARC split out (the ARC counts as "used" RAM, which makes the host look fuller than it is).
 - **Load, uptime, kernel, PVE version.**
 - **One row per VM**: vCPUs, CPU % (5-minute average of the VM's own vCPUs, same source as the GUI graphs), CPU type, core affinity, RAM, RAM actually used, balloon setting.
-- **ZFS pools** and their health.
+- **ZFS pools** and their health, plus the room left for new VM disks on each Proxmox ZFS storage: what ZFS really lets you use (the raw `zpool` FREE is a bit higher, ZFS keeps a reserve), how much you can use while keeping the pool under 80% full (ZFS slows down when fuller), and the size given to VM disks vs what they really use (the disks are thin).
 - **CPU vulnerabilities**: each kernel mitigation flagged ok / mitig / partial / VULN.
 - **Totals and ratios**: vCPUs allocated vs threads and physical cores, RAM allocated vs host total.
 - **RAM budget** (worst case, every running VM uses all of its RAM): what's left for Proxmox itself after the ARC limit, marked OK / LOW / OVER, and which stopped VMs could be started right now without eating the reserve.

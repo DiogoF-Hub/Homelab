@@ -29,8 +29,8 @@ ships.
 
 ARCHITECTURE
 
-  Pi-hole VM                                wazuh-home (manager)
-  -----------                                -------------------
+  dmz-gw                                    wazuh-home (manager)
+  ------                                     -------------------
   pihole container
     pihole-FTL writes /etc/pihole/pihole-FTL.db
                                 ^
@@ -76,11 +76,13 @@ from pathlib import Path
 # Config
 # ---------------------------------------------------------------------
 
-FTL_DB = Path("/home/pi/pihole/data/etc-pihole/pihole-FTL.db")
+FTL_DB = Path("/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db")
 """
-Path to Pi-hole's FTL SQLite DB on the host. The Pi-hole container
-bind-mounts /etc/pihole from this host path; if your bind mount is
-elsewhere, adjust here.
+Path to Pi-hole's FTL SQLite DB on the host. dmz-gw's rootless Pi-hole
+(poduser) bind-mounts /etc/pihole from this host path. Until the Vault
+VM's cutover (2026-11-28) the LAN Pi-hole VM ran an older copy of this
+script with its own path (/home/pi/pihole/data/etc-pihole/pihole-FTL.db);
+that copy was removed at the cutover.
 """
 
 OUTPUT_LOG = Path("/var/log/vault-dns/events.log")
@@ -90,9 +92,9 @@ this VM tails this file; see Vaultwarden/wazuh-home/dns/pihole-agent.localfile.x
 
 Lives in its own subdirectory so logrotate can target the dir cleanly
 without globbing /var/log/. Rotation config: deployed by hand to
-/etc/logrotate.d/vault-dns; canonical text in Vaultwarden/README.md
-§ Log Rotation → LAN Pi-hole VM. Daily, keep 14, compress,
-copytruncate.
+/etc/logrotate.d/vault-dns; repo copy Vaultwarden/dmz-gw/logrotate-vault-dns
+(also in Vaultwarden/README.md § Log Rotation → dmz-gw VM). Daily,
+keep 14, compress, copytruncate.
 """
 
 STATE_FILE = Path("/var/lib/pihole-ftl-tail/last_seen_id")

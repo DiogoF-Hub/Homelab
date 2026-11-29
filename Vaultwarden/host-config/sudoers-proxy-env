@@ -1,0 +1,12 @@
+# /etc/sudoers.d/40-proxy-env on the Vault VM (mode 0440)
+#
+# main.sh runs `sudo -u poduser podman ...` to pull images, and sudo strips
+# the environment by default: without this the proxy variables are gone and
+# the pulls time out instead of going through Squid. A drop-in, so the
+# package-owned /etc/sudoers stays untouched (moved out of it 2026-11-25).
+# No dot in the file name: sudo silently skips sudoers.d files with one.
+Defaults env_keep += "HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy"
+
+# NEVER install this by editing it in place: a syntax error in sudoers.d
+# breaks sudo for everyone. Check it as a temp file first:
+#   sudo visudo -cf /tmp/40-proxy-env && sudo install -m 0440 /tmp/40-proxy-env /etc/sudoers.d/40-proxy-env

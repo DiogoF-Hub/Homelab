@@ -92,6 +92,9 @@ WEBHOOKS = {
     "maintenance-pihole": "https://discord.com/api/webhooks/REPLACE_WITH_PIHOLE_MAINTENANCE_WEBHOOK",
     "maintenance-wazuh":  "https://discord.com/api/webhooks/REPLACE_WITH_WAZUH_MAINTENANCE_WEBHOOK",
     "maintenance-vps":    "https://discord.com/api/webhooks/REPLACE_WITH_VPS_MAINTENANCE_WEBHOOK",
+    "maintenance-dmzgw":  "https://discord.com/api/webhooks/REPLACE_WITH_DMZGW_MAINTENANCE_WEBHOOK",
+    "maintenance-nids":   "https://discord.com/api/webhooks/REPLACE_WITH_NIDS_MAINTENANCE_WEBHOOK",
+    "maintenance-pve":    "https://discord.com/api/webhooks/REPLACE_WITH_PVE_MAINTENANCE_WEBHOOK",
 }
 try:
     with open("/var/ossec/integrations/discord-webhooks.json") as _wf:
@@ -625,6 +628,41 @@ def _maint_cap_list(csv, limit=20):
         return ", ".join(items)
     return ", ".join(items[:limit]) + f"  … (+{len(items) - limit} more)"
 
+def _maint_pending(data, max_fields=3):
+    """'APT updates waiting' values (mode=check): one line per package with
+    the installed -> new version (apt_pending_detail, ';'-separated), the
+    name in bold. Discord caps a field at 1024 characters, so the lines are
+    split over up to max_fields fields; anything past that is counted (the
+    full list is in the host's log). Returns the list of field values.
+    Falls back to the plain name list from older runs."""
+    detail = data.get("apt_pending_detail", "")
+    if not detail:
+        return [_maint_cap_list(data.get("apt_pending", ""))]
+    entries = [e.strip() for e in detail.split(";") if e.strip()]
+    chunks = []
+    current = []
+    used = 0
+    for i, entry in enumerate(entries):
+        name, _, versions = entry.partition(" ")
+        line = f"**{name}** {versions}" if versions else f"**{name}**"
+        # 1. Field full: start the next one. The last field keeps room for
+        #    the "… (+N more)" line.
+        limit = 920 if len(chunks) == max_fields - 1 else 980
+        if used + len(line) + 1 > limit:
+            chunks.append(current)
+            current = []
+            used = 0
+        # 2. No field left: count the rest instead.
+        if len(chunks) == max_fields:
+            chunks[-1].append(f"… (+{len(entries) - i} more, full list in the host's log)")
+            current = []
+            break
+        current.append(line)
+        used += len(line) + 1
+    if current:
+        chunks.append(current)
+    return ["\n".join(c) for c in chunks]
+
 # Release notes per compose service, linked when its image was updated.
 RELEASE_NOTES = {
     "vaultwarden":     "https://github.com/dani-garcia/vaultwarden/releases",
@@ -747,46 +785,79 @@ def format_maintenance(alert):
     }
 
 
-# --- host maintenance: Pi-hole VM / wazuh-home / VPS (rules 100511/100512) -
+# --- host maintenance: Pi-hole VM / wazuh-home / VPS / dmz-gw / nids-home / Proxmox
+#     (rules 100511/100512) ---------------------------------------------------
 
-MAINT_HOST_TITLES = {"pihole": "Pi-hole VM", "wazuh": "wazuh-home", "vps": "Edge VPS"}
+MAINT_HOST_TITLES = {"pihole": "Pi-hole VM", "wazuh": "wazuh-home", "vps": "Edge VPS", "dmzgw": "dmz-gw",
+                     "nids": "nids-home (Suricata)", "pve": "Proxmox host"}
 
 def format_host_maintenance(alert):
     """
     Embed for the one-line nightly status a host's main.sh writes
     (event_type=host_maint). Same colours as the Vault VM's report; the @
-    is decided by the caller (degraded/fail, or updated Pi-hole images).
+    is decided by the caller (degraded/fail, updated container images, an
+    nginx update on the VPS or a Squid update on dmz-gw).
+    mode=check (the Proxmox host) only lists what is waiting: it never
+    upgrades, so the APT field says "waiting" and reads apt_pending_detail
+    (name installed -> new), or apt_pending from older runs.
     """
     data = alert.get("data", {})
     role = data.get("role", "")
     status = data.get("status", "unknown")
     images = data.get("images_updated", "")
+    nginx = data.get("nginx_updated", "")
+    squid = data.get("squid_updated", "")
 
     color = {"ok": 3066993, "degraded": 15844367, "fail": 15158332}.get(status, 10070709)
     icon = {"ok": "🟢", "degraded": "🟠", "fail": "🔴"}.get(status, "⚪")
-    if status == "ok" and images:
-        color, icon = 3447003, "🔵"    # clean run, new images went live
+    if status == "ok" and (images or nginx or squid):
+        color, icon = 3447003, "🔵"    # clean run, new images / nginx / Squid went live
 
     fields = [
         {"name": "Host", "value": data.get("host") or "N/A", "inline": True},
         {"name": "Reboot", "value": data.get("reboot") or "N/A", "inline": True},
     ]
-    if role == "pihole":
+    if role in ("pihole", "dmzgw"):
         fields.append({"name": "Containers", "value": data.get("containers") or "N/A", "inline": True})
-        fields.append({"name": "Docker images updated",
+        if data.get("gravity"):
+            fields.append({"name": "Gravity", "value": data["gravity"], "inline": True})
+        fields.append({"name": "Podman images updated" if role == "dmzgw" else "Docker images updated",
                        "value": _maint_images(data), "inline": False})
+    if nginx:
+        fields.append({"name": "🌐 nginx updated", "value": nginx, "inline": False})
+    if squid:
+        fields.append({"name": "🦑 Squid updated", "value": squid, "inline": False})
     if data.get("geoip"):
         fields.append({"name": "GeoIP database", "value": data["geoip"], "inline": True})
+    if data.get("eeprom"):
+        fields.append({"name": "Pi EEPROM", "value": data["eeprom"], "inline": True})
+    if data.get("logs"):
+        # Only set when the logs didn't simply go to the TrueNAS share:
+        # kept locally tonight, or moved there from an earlier night.
+        fields.append({"name": "Logs", "value": data["logs"], "inline": False})
 
     errors = data.get("errors", "")
     if errors:
         fields.append({"name": "⚠️ Problems",
                        "value": "\n".join(f"• {e}" for e in errors.split(";") if e)[:1024],
                        "inline": False})
+    # The real error lines from the host's logs (main.sh's fail_detail,
+    # " | "-joined), one per line, like the Vault VM's report.
+    detail = data.get("fail_detail", "")
+    if detail:
+        lines = "\n".join(p.strip() for p in detail.split(" | ") if p.strip())
+        fields.append({"name": "🔎 Details from the log",
+                       "value": ("```\n" + lines.replace("```", "'''")[:950] + "\n```"),
+                       "inline": False})
 
     if "apt_count" in data:
-        fields.append({"name": f"APT upgraded ({data.get('apt_count', '0')})",
-                       "value": _maint_cap_list(data.get("apt_upgraded", "")), "inline": False})
+        if data.get("mode") == "check":
+            for n, value in enumerate(_maint_pending(data)):
+                title = f"APT updates waiting ({data.get('apt_count', '0')})" if n == 0 else "APT updates waiting (continued)"
+                fields.append({"name": title, "value": value, "inline": False})
+        else:
+            fields.append({"name": f"APT upgraded ({data.get('apt_count', '0')})",
+                           "value": _maint_cap_list(data.get("apt_upgraded", "")), "inline": False})
 
     held = data.get("held_updates", "")
     if held:
@@ -795,9 +866,21 @@ def format_host_maintenance(alert):
             value += "\nUpgrade by hand with wazuh-home/UPGRADE.md: manager first, then the agents."
         fields.append({"name": "🔧 Held packages with an update", "value": value[:1024], "inline": False})
 
-    title = f"{icon} {MAINT_HOST_TITLES.get(role, role or 'Host')} maintenance: {status.upper()}"
+    # packages apt-listbugs holds back over an open critical/grave Debian
+    # bug (VPS, dmz-gw); its daily timer releases them once the bug is fixed
+    pins = data.get("listbugs_pins", "")
+    if pins:
+        fields.append({"name": "📌 Held back by apt-listbugs (open critical bug)",
+                       "value": pins[:1024], "inline": False})
+
+    kind = "update check" if data.get("mode") == "check" else "maintenance"
+    title = f"{icon} {MAINT_HOST_TITLES.get(role, role or 'Host')} {kind}: {status.upper()}"
     if images:
         title += " · images updated"
+    if nginx:
+        title += " · nginx updated"
+    if squid:
+        title += " · Squid updated"
     return {
         "title": title,
         "color": color,
@@ -1159,16 +1242,19 @@ def main():
         deliver("maintenance", format_maintenance(alert),
                 mention=(MENTION if ping else ""))
 
-    # --- host maintenance: nightly report of the Pi-hole VM, wazuh-home
-    #     and the VPS, to the #maintenance of the host's Discord category
+    # --- host maintenance: nightly report of the Pi-hole VM, wazuh-home,
+    #     the VPS, dmz-gw, nids-home and the Proxmox host (check only), to the
+    #     #maintenance of the host's Discord category
     #     (falls back to the Vault VM's #maintenance while that webhook
-    #     isn't configured). @ on degraded/fail and when Pi-hole images
-    #     were updated, like the Vault VM's report. ---
+    #     isn't configured). @ on degraded/fail, when container images
+    #     were updated (Pi-hole VM, dmz-gw), and on an nginx (VPS) or
+    #     Squid (dmz-gw) update, like the Vault VM's report. ---
     elif rule.get("id") in ("100511", "100512"):
         channel = f"maintenance-{data.get('role', '')}"
         if "REPLACE_WITH" in WEBHOOKS.get(channel, "REPLACE_WITH"):
             channel = "maintenance"
-        ping = data.get("status") != "ok" or bool(data.get("images_updated"))
+        ping = (data.get("status") != "ok" or bool(data.get("images_updated"))
+                or bool(data.get("nginx_updated")) or bool(data.get("squid_updated")))
         deliver(channel, format_host_maintenance(alert),
                 mention=(MENTION if ping else ""))
 

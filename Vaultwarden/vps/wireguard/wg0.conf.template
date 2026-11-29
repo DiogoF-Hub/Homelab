@@ -19,9 +19,17 @@
 #   /30 is intentional: this is a strict point-to-point tunnel; no
 #   third peer can ever join the subnet.
 #
-# AllowedIPs: includes the home VLAN (192.168.50.0/24) so the VPS
-# kernel auto-installs a route. nginx stream proxy_pass to
-# 192.168.50.3 works because of this route entry, not magic.
+# AllowedIPs: the OPNsense end of the tunnel plus one /32 per home
+# host the VPS talks to, never a whole VLAN, so a compromised VPS
+# can't even send a packet to anything else at home (the OPNsense
+# rules on VPS_TUNNEL are the second layer). wg-quick installs a
+# route for each entry; nginx stream proxy_pass to 192.168.50.3 works
+# because of this route entry, not magic.
+#   192.168.50.3/32  Vault VM (nginx 80/443 passthrough, CrowdSec LAPI 8080)
+#   192.168.70.2/32  Minecraft VM (Velocity 25565, see Minecraft-Server/)
+#   192.168.30.2/32  wazuh-home (the VPS's Wazuh agent, 1514/1515)
+# Adding a host later: add its /32 here, then
+# `sudo systemctl restart wg-quick@wg0` (rebuilds the routes too).
 #
 # Apply:
 #   sudo systemctl enable --now wg-quick@wg0
@@ -34,5 +42,5 @@ PrivateKey = <vps_private_key>
 [Peer]
 # OPNsense (home)
 PublicKey = <opnsense_public_key>
-AllowedIPs = 10.10.10.2/32, 192.168.50.0/24
+AllowedIPs = 10.10.10.2/32, 192.168.50.3/32, 192.168.70.2/32, 192.168.30.2/32
 PersistentKeepalive = 25

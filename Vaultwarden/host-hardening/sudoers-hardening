@@ -1,4 +1,4 @@
-# /etc/sudoers.d/50-hardening on the Vault VM and the edge VPS (mode 0440)
+# /etc/sudoers.d/50-hardening on the Vault VM (mode 0440, the same file on every host)
 #
 # CIS Debian 13 items from the Vault VM's Wazuh SCA scan (2026-11-19), same
 # file on the VPS. A drop-in, so the package-owned /etc/sudoers stays

@@ -1,0 +1,3 @@
+# nids-home: no Wi-Fi, no Bluetooth (wired only, see nids/README.md)
+dtoverlay=disable-wifi
+dtoverlay=disable-bt
