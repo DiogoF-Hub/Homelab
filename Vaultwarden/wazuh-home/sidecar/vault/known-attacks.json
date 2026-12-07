@@ -198,6 +198,18 @@
       "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
     },
     {
+      "name": "Next.js image optimizer SSRF (cloud metadata)",
+      "note": "seen 2026-12-06, one IPv6 (OVH) during a short recon run (/.git/config, /.env, /admin, /api/me ...), fake Chrome 122. GET /_next/image?url=http://169.254.169.254/latest/meta-data/ asks a Next.js image optimizer to fetch the cloud metadata service. Vaultwarden isn't Next.js. 931100 + 931130 + 934110, score 15",
+      "all": [{"in": "path", "re": "^/_next/image$"}, {"in": "rules", "has": "934110"}],
+      "none": [{"in": "attacks", "re": "rce|injection|sqli|xss"}]
+    },
+    {
+      "name": "Joomla AcyMailing loadEntityFront probe",
+      "note": "seen 2026-12-06 on the apex, UA 'Nx-zDHub': GET /index.php?option=com_acym&ctrl=frontentityselect&task=loadEntityFront&columns=id,name&entity=list&join=none..., the front-end entity lookup of AcyMailing (Joomla newsletter extension). Clean probe: only 932236 (PL2) fires, reading the 'id,' of columns=id,name as the unix command id. Gated on no other 932 rule and no sqli/xss tag, so a real payload in columns still pings",
+      "all": [{"in": "query", "re": "(^|&)option=com_acym(&|$)"}, {"in": "query", "re": "(^|&)task=loadEntityFront(&|$)"}],
+      "none": [{"in": "rules", "re": "\\b932(?!236)\\d{3}\\b"}, {"in": "attacks", "re": "sqli|xss|rfi|injection"}]
+    },
+    {
       "name": "WordPress XML-RPC",
       "all": [{"in": "path", "has": "/xmlrpc.php"}],
       "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]

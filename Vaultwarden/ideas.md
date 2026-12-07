@@ -1698,3 +1698,94 @@ or a manual `podman pull` + recreate takes it immediately.
 - Keep `:latest` + digest cooldown, or move to pinned versions.
 - Whether `wazuh-agent` goes in the same change or a second step.
 - What the override looks like (flag file vs. just "pull by hand").
+
+---
+
+## 14. Take the Vaultwarden admin panel (`/admin`) off the internet
+
+### What
+
+The Vaultwarden admin panel is reachable from the public edge today:
+`/admin` goes through the VPS -> WireGuard -> BunkerWeb 443 path like
+every other vault URL. Seen 2026-12-06: a recon scanner (`/.git/config`,
+`/.env`, `/api/me`, ...) got a **200** on `GET /admin`, the admin login
+page. Nobody outside the LAN ever needs that page. The idea: make
+`/admin` answer only to the admin device, the same way the BunkerWeb
+UI (7000) and the CrowdSec Web UI (7001) already work.
+
+### Why
+
+What stands between the internet and the admin panel today:
+
+- `ADMIN_TOKEN` (argon2id hash), the only real gate.
+- `ADMIN_RATELIMIT_*`: 10 requests / 5 min.
+- CrowdSec `http-admin-interface-probing` + the ModSecurity rules on
+  the way in.
+
+That's decent, but the panel controls everything: users, invitations,
+SMTP, every server setting, and deleting accounts. A Vaultwarden bug in
+the admin auth or in a page behind it would be reachable by anyone.
+Taking it off the internet removes that whole surface for free, and
+the scanners stop getting a 200 to remember.
+
+### How
+
+The 443 listener only takes PROXY-protocol connections from the VPS,
+so the LAN can't just use it for `/admin` (same reason the CrowdSec Web
+UI got its own port). Two parts:
+
+1. **Block `/admin` on the public vhost.** A custom `server-http`
+   config with `location = /admin` plus `location ^~ /admin/`, both
+   `return 404;` (or 403). That covers the page and every subpath
+   (`/admin/config`, `/admin/diagnostics`, ...) without also catching
+   unrelated paths that merely start with `admin`, which a bare
+   `^~ /admin` prefix would. 404 tells scanners nothing.
+2. **Serve it on a LAN-only port.** A plain nginx `server` block in
+   `bunkerweb/custom-configs/http/`, copied from `crowdsec-web-ui.conf`:
+   own port (e.g. 7002), the same `/ui-tls` internal-CA cert, proxy to
+   Vaultwarden by **IP** on the backend network (pin one, like
+   crowdsec-web-ui's `10.89.1.50`), `bunkerweb` publishes `7002:7002`,
+   OPNsense lets only the admin device in, and it stays out of every
+   VPS_TUNNEL rule. Own access / error logs.
+
+Things that move with it:
+
+- Vaultwarden builds absolute links from `DOMAIN`, so the admin pages
+  served on `:7002` may link back to the public URL. Test login,
+  saving a setting, diagnostics and the user list before calling it
+  done; if links break, a `sub_filter` or a second `DOMAIN`-free path
+  may be needed.
+- The ModSecurity exclusions scoped to `/admin` and `/admin/config`
+  (932240, 932200, 920230, 942131) and the CrowdSec
+  `admin-diagnostics` whitelist were written for the public path. A
+  plain nginx block on 7002 has no ModSecurity in front of it (same as
+  7001), so they'd just stop matching anything; keep or drop them on
+  purpose.
+- README sections: the exclusions table, the Admin Web UI access part,
+  the CrowdSec whitelist part.
+
+### Not the plan: disabling the panel
+
+The admin panel stays **enabled**, it's needed. So no "unset
+`ADMIN_TOKEN` and only turn it on when needed" (no token = panel
+disabled): the goal is to move where it's reachable, not to switch it
+off. `ADMIN_TOKEN` stays set as it is today and still guards the
+LAN-only port.
+
+**Trap:** never `DISABLE_ADMIN_TOKEN=true` either. Despite the name it
+turns the panel on with **no** authentication (meant for setups that
+put their own auth in front), the opposite of what this is about.
+
+### What this does NOT fix
+
+- The vault itself stays public, it has to: `/identity`, `/api`,
+  `/notifications` and the web vault are what the apps use from
+  anywhere. This only removes the admin surface.
+- A leaked `ADMIN_TOKEN` still works, just from the admin device only.
+- Anything already inside the LAN, or able to reach the admin device,
+  is unaffected.
+
+### Decide before implementing
+
+- 404 or 403 on the public path.
+- Port number for the LAN-only listener (7002 or another free one).
