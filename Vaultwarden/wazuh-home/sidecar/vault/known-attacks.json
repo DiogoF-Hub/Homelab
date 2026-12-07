@@ -244,6 +244,12 @@
       "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
     },
     {
+      "name": "Nmap service scan (VMware /sdk probe)",
+      "note": "seen 2026-12-07 over plain http (port 80): ~150 GETs in 40 s for appliance / admin-panel fingerprints (/+CSCOE+/logon.html, /dana-na/, /owa/, /geoserver/, /cgi-bin/luci, ...) plus /nmaplowercheck<N>, all just 301'd to https. Only POST /sdk (nmap's VMware SOAP probe, Content-Length 441, no Content-Type) trips CRS: 920340. The body isn't in the audit log (the 301 answers before it's read), so this matches on the shape, not the SOAP content. UA a fake Firefox 128.1.0",
+      "all": [{"in": "method", "equals": "POST"}, {"in": "path", "equals": "/sdk"}, {"in": "rules", "has": "920340"}],
+      "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
+    },
+    {
       "name": "Go-client binary POST probe",
       "note": "seen 2026-11 from Go-http-client/1.1 and /2.0, cookie set, header order content-type,content-length,accept-encoding,user-agent,cookie,host: POST with an opaque binary or empty body and a rotating disallowed content type (application/octet-stream, audio/x-wav, ...). Purpose unknown",
       "all": [{"in": "method", "equals": "POST"}, {"in": "rules", "has": "920420"}, {"in": "ua", "re": "^go-http-client/"}],
