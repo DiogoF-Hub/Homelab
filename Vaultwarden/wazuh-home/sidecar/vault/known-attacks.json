@@ -251,8 +251,9 @@
     },
     {
       "name": "Go-client binary POST probe",
-      "note": "seen 2026-11 from Go-http-client/1.1 and /2.0, cookie set, header order content-type,content-length,accept-encoding,user-agent,cookie,host: POST with an opaque binary or empty body and a rotating disallowed content type (application/octet-stream, audio/x-wav, ...). Purpose unknown",
-      "all": [{"in": "method", "equals": "POST"}, {"in": "rules", "has": "920420"}, {"in": "ua", "re": "^go-http-client/"}],
+      "note": "seen 2026-11 from Go-http-client/1.1 and /2.0, cookie set, header order content-type,content-length,accept-encoding,user-agent,cookie,host: POST with an opaque binary or empty body and a rotating disallowed content type (application/octet-stream, audio/x-wav, ...). Purpose unknown. 2026-12-07: same shape with an ALLOWED type (text/xml, ~2 KB binary body, cookie 'sessionexpj'), so no 920420; the XML body processor fails on the binary and BunkerWeb's 9800200 (request body parse error) answers 400 instead",
+      "all": [{"in": "method", "equals": "POST"}, {"in": "ua", "re": "^go-http-client/"}],
+      "any": [{"in": "rules", "has": "920420"}, {"in": "rules", "has": "9800200"}],
       "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
     },
     {
