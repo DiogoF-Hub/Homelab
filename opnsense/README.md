@@ -2,7 +2,7 @@
 
 The firewall / router box, on its own hardware, separate from the [Proxmox host](../proxmox/README.md). Running bare metal means a Proxmox reboot or crash never takes the network down with it.
 
-This page only covers the box itself: hardware, OS, plugins, its time service and its SSH. How its block log reaches Wazuh and Discord is in [`Vaultwarden/wazuh-home/opnsense/`](../Vaultwarden/wazuh-home/opnsense/README.md).
+This page only covers the box itself: hardware, OS, plugins, its time service and its SSH. How its block log reaches Wazuh and Discord is in [`wazuh/opnsense/`](../wazuh/opnsense/README.md).
 
 ---
 

@@ -1,0 +1,36 @@
+<!--
+  Vault VM: Wazuh agent <localfile> for the nightly maintenance status log.
+
+  Append inside any <ossec_config> block in the Vault VM's
+  /var/ossec/etc/ossec.conf, then restart the agent:
+      sudo systemctl restart wazuh-agent
+      sudo grep maint-status /var/ossec/logs/ossec.log | tail
+      # expect: Analyzing file: '/srv/logs/status/vault-maint-status.jsonl'
+
+  Source: /srv/logs/status/vault-maint-status.jsonl, the JSON lines emitted
+  by the nightly maintenance run (lib.sh emit_status: one line per phase +
+  a final phase=run summary). A SINGLE non-dated file ON PURPOSE: the agent
+  keeps a persistent tail position on one stable path, so the phase=run
+  line still ships even though the run reboots ~5s after writing it. A
+  dated, new-each-day file is NOT picked up by logcollector in that window
+  and the line is lost before the reboot (the first cron night produced no
+  Discord because of exactly this). Retention is host-side logrotate
+  copytruncate, see vaultwarden/README.md Log Rotation.
+
+  log_format=json so the manager's built-in JSON decoder extracts every
+  field into data.*; manager-maint-rules.xml fires rules 100500-100502
+  (event_type=vault_maint). The nightly Discord report fires on the
+  phase=run summary (100501 ok / 100502 degraded|fail).
+
+  NOTE this is SEPARATE from the existing human logs (main / backup /
+  docker / system) , those stay exactly as they are (TrueNAS still pulls
+  them, still your debugging record). This JSON log is an additional,
+  machine-readable summary just for Wazuh -> Discord; nothing reads the
+  human logs into Wazuh.
+-->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/srv/logs/status/vault-maint-status.jsonl</location>
+  </localfile>
+</ossec_config>

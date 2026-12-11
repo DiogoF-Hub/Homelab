@@ -14,7 +14,7 @@
 #
 # The Wazuh agent (wazuh-agent) is apt-held, so this never upgrades it; a
 # newer version shows in the report (held_updates) and is upgraded by hand
-# with wazuh-home/UPGRADE.md, manager first, then the agents.
+# with wazuh/UPGRADE.md, manager first, then the agents.
 #
 # Every upgrade keeps locally edited config files (dpkg --force-confold)
 # instead of stopping at dpkg's keep-or-replace prompt (suricata.yaml,
@@ -27,7 +27,7 @@
 #
 # Each run ends with one JSON status line for Wazuh -> Discord: the agent
 # reads /var/log/maint-status.jsonl (localfile in
-# wazuh-home/maintenance/host-maint.localfile.xml), rules 100510-100512,
+# wazuh/maintenance/host-maint.localfile.xml), rules 100510-100512,
 # #maintenance in the NIDS category.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -153,7 +153,7 @@ maint_kv_set() {
 # maint_apt_snapshot: right after apt-get update, record what is about to
 # be upgraded (held packages left out, they're never upgraded here) and
 # which held packages have a newer version waiting (wazuh-agent, upgraded
-# by hand with wazuh-home/UPGRADE.md).
+# by hand with wazuh/UPGRADE.md).
 maint_apt_snapshot() {
     local held p inst cand
     mapfile -t held < <(apt-mark showhold 2>/dev/null)

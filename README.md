@@ -10,7 +10,7 @@ The goal is to **share my setup publicly** so others can learn, adapt, or get in
 
 ```
 Homelab/
-├── PiHole/
+├── pihole/
 │   ├── .env
 │   ├── README.md
 │   ├── blocklist.txt
@@ -24,13 +24,13 @@ Homelab/
 │   ├── start-containers.sh
 │   └── host-hardening/                       # Pi-hole VM hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
 │
-├── Vaultwarden/
+├── vaultwarden/
 │   ├── .env.template
 │   ├── README.md
 │   ├── REBUILD.md
 │   ├── RESTORE.md
 │   ├── ideas.md
-│   ├── docker-compose.public-dns01.yml       # WHAT I RUN: direct host ports 80+443 + ACME DNS-01, paired with the edge VPS in Vaultwarden/vps/ (TCP passthrough + PROXY protocol)
+│   ├── docker-compose.public-dns01.yml       # WHAT I RUN: direct host ports 80+443 + ACME DNS-01, paired with the edge VPS in vps/ (TCP passthrough + PROXY protocol)
 │   ├── docker-compose.public-http01.yml      # reference only, not running it: direct host ports 80+443 + ACME HTTP-01
 │   ├── docker-compose.cf-tunnel.yml          # reference only, not running it: Cloudflare Tunnel + ACME DNS-01 (CF terminates TLS at edge, sees plaintext password-manager traffic, unacceptable for this threat model)
 │   ├── poduser_crontab.txt
@@ -42,35 +42,11 @@ Homelab/
 │   │   ├── robots.txt
 │   │   ├── security.txt
 │   │   └── custom-configs/                   # http / server-http / modsec / modsec-crs overlays
-│   ├── dmz-gw/                               # targets the DMZ gateway VM (dmzgw-home): the Vault VM's only DNS (Pi-hole allowlist + DoH) and HTTP/HTTPS egress (Squid), in its own VLAN (since 2026-11-28)
-│   │   ├── README.md
-│   │   ├── host-hardening/                   # dmz-gw hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
-│   │   └── squid/                            # Squid block + allowlist, as deployed on dmz-gw
-│   │       ├── squid.conf
-│   │       └── vault_domains_allow_proxy.txt
 │   ├── crowdsec/                             # mounted into the CrowdSec container
 │   │   ├── acquis.d/                         # log acquisition (BunkerWeb + Vaultwarden)
 │   │   ├── parsers/                          # custom Vaultwarden log parser
 │   │   ├── scenarios/                        # tightened bruteforce + user-enum scenarios
 │   │   └── whitelists/                       # admin-diagnostics false-positive drop
-│   ├── vps/                                  # targets the public-facing edge VPS (Hetzner CX23 Falkenstein, TCP passthrough back home via WireGuard with PROXY protocol for real-IP preservation, no TLS termination on the VPS)
-│   │   ├── README.md                         # VPS provisioning + ops doc (Hetzner setup, PTR, DNS, UFW, WireGuard, nginx stream + PROXY, OPNsense WG, CrowdSec firewall bouncer)
-│   │   ├── crowdsec/                         # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge)
-│   │   ├── nginx/                            # nginx stream config (raw TCP passthrough with PROXY protocol)
-│   │   ├── scripts/                          # nightly maintenance: main.sh (apt, reboot only if needed) + root_crontab.txt
-│   │   └── wireguard/                        # WG tunnel config template
-│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the Vault VM (dmz-gw's Pi-hole, Default group; gravity/ABP-syntax mirror of the Squid allowlist; consumed via Pi-hole's "Add allowlist" URL feature)
-│   ├── wazuh-home/                           # Targets the wazuh-home VM (Wazuh manager) + the sidecars on dmz-gw and the Vault VM; full layout in its README
-│   │   ├── README.md
-│   │   ├── UPGRADE.md                        # Wazuh upgrade: manager first, then the agents (all apt-held)
-│   │   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/ unifi/   # one folder per pipeline: manager rules + agent localfiles
-│   │   ├── manager/ integrations/ retention/ # manager-wide config, the Discord integrator, index retention
-│   │   ├── scripts/                          # nightly main.sh + upgrade-wazuh.sh (manager host)
-│   │   ├── host-hardening/                   # wazuh-home hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
-│   │   ├── shutdown/after-indexer.conf       # systemd drop-in: wazuh-indexer stops last on shutdown
-│   │   └── sidecar/
-│   │       ├── pihole/                       # pihole-ftl-tail (on dmz-gw): one JSON event per Vault VM DNS query
-│   │       └── vault/                        # modsec-tail (on the Vault VM): one JSON event per WAF match
 │   └── scripts/
 │       ├── root_scripts/                     # nightly orchestrator + phase scripts
 │       │   ├── lib.sh
@@ -82,13 +58,37 @@ Homelab/
 │       ├── setups_scripts/                   # one-time installers (age + minisign pinning)
 │       │   ├── setup-age.sh
 │       │   └── setup-minisign.sh
-│       ├── poduser_scripts/
-│       │   └── start-containers.sh
-│       └── truenas_scripts/
-│           ├── truenas-script.sh
-│           └── truenas-script.env.example
+│       └── poduser_scripts/
+│           └── start-containers.sh
 │
-├── Minecraft-Server/
+├── dmz-gw/                                   # targets the DMZ gateway VM (dmzgw-home): the Vault VM's only DNS (Pi-hole allowlist + DoH) and HTTP/HTTPS egress (Squid), in its own VLAN (since 2026-11-28)
+│   ├── README.md
+│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the Vault VM (Default group; gravity/ABP-syntax mirror of the Squid allowlist; consumed via Pi-hole's "Add allowlist" URL feature, by its raw GitHub URL)
+│   ├── host-hardening/                       # dmz-gw hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
+│   └── squid/                                # Squid block + allowlist, as deployed on dmz-gw
+│       ├── squid.conf
+│       └── vault_domains_allow_proxy.txt
+│
+├── vps/                                      # targets the public-facing edge VPS (Hetzner CX23 Falkenstein, TCP passthrough back home via WireGuard with PROXY protocol for real-IP preservation, no TLS termination on the VPS)
+│   ├── README.md                             # VPS provisioning + ops doc (Hetzner setup, PTR, DNS, UFW, WireGuard, nginx stream + PROXY, OPNsense WG, CrowdSec firewall bouncer)
+│   ├── crowdsec/                             # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge)
+│   ├── nginx/                                # nginx stream config (raw TCP passthrough with PROXY protocol)
+│   ├── scripts/                              # nightly maintenance: main.sh (apt, reboot only if needed) + root_crontab.txt
+│   └── wireguard/                            # WG tunnel config template
+│
+├── wazuh/                                    # Targets the wazuh-home VM (Wazuh manager) + the sidecars on dmz-gw and the Vault VM; full layout in its README
+│   ├── README.md
+│   ├── UPGRADE.md                            # Wazuh upgrade: manager first, then the agents (all apt-held)
+│   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/ unifi/   # one folder per pipeline: manager rules + agent localfiles
+│   ├── manager/ integrations/ retention/     # manager-wide config, the Discord integrator, index retention
+│   ├── scripts/                              # nightly main.sh + upgrade-wazuh.sh (manager host)
+│   ├── host-hardening/                       # wazuh-home hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
+│   ├── shutdown/after-indexer.conf           # systemd drop-in: wazuh-indexer stops last on shutdown
+│   └── sidecar/
+│       ├── pihole/                           # pihole-ftl-tail (on dmz-gw): one JSON event per Vault VM DNS query
+│       └── vault/                            # modsec-tail (on the Vault VM): one JSON event per WAF match
+│
+├── minecraft-server/
 │   ├── README.md
 │   ├── .env.template
 │   ├── docker-compose.yml                    # velocity + velocity-lan + minecraft (Fabric)
@@ -103,7 +103,7 @@ Homelab/
 │       ├── velocity.toml
 │       └── forwarding.secret.example
 │
-├── HTTPS Generator/
+├── https-generator/
 │   ├── README.md
 │   └── generate_cert.sh
 │
@@ -132,18 +132,20 @@ Homelab/
 │   ├── root_crontab.txt
 │   └── pve-overview                          # one-shot host + VM resource snapshot (run as root on the host)
 │
-├── unifi/                                    # unifi-home: UniFi OS Server VM (controller for the access points)
-│   ├── README.md                             # VM, ports, updates, clean shutdown, cert, backups, hardening, agent, pull
-│   ├── channel-plan.svg                      # picture for the README: 5 GHz channels vs the weather radar band
-│   ├── main.sh                               # nightly update (Debian only; reports the UniFi versions) + UniFi backups
-│   ├── backup.env.example                    # template: the svc-backup login main.sh downloads the System Backup with
-│   ├── root_crontab.txt, logrotate-maint-status
-│   ├── agent-localfile.xml                   # fail2ban.log + the nightly status line to Wazuh
-│   ├── uosserver-stop-order.conf             # drop-in: the container stops before the uosserver user's systemd
-│   └── host-hardening/                       # the VM's own hardening files, as deployed
+├── truenas/                                  # truenas-home: the storage VM (TrueNAS SCALE); pulls every host's logs + the backups, copies the Vault backups off-site
+│   ├── README.md                             # the VM (disks, shares, apps), its own SSH, the pull script
+│   ├── truenas-script.sh                     # the daily pull + Storage Box upload (TrueNAS cron job, 05:45)
+│   └── truenas-script.env.example            # template for its host values (hosts, ports, keys, Storage Box); the real one stays on TrueNAS
 │
-└── Tailscale Windows VPN on demand/
-    └── README.md                             # migrated to a dedicated repo (read-only reference)
+└── unifi/                                    # unifi-home: UniFi OS Server VM (controller for the access points)
+    ├── README.md                             # VM, ports, updates, clean shutdown, cert, backups, hardening, agent, pull
+    ├── channel-plan.svg                      # picture for the README: 5 GHz channels vs the weather radar band
+    ├── main.sh                               # nightly update (Debian only; reports the UniFi versions) + UniFi backups
+    ├── backup.env.example                    # template: the svc-backup login main.sh downloads the System Backup with
+    ├── root_crontab.txt, logrotate-maint-status
+    ├── agent-localfile.xml                   # fail2ban.log + the nightly status line to Wazuh
+    ├── uosserver-stop-order.conf             # drop-in: the container stops before the uosserver user's systemd
+    └── host-hardening/                       # the VM's own hardening files, as deployed
 ```
 
 ---
@@ -176,7 +178,7 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
 
 * **Edge & proxy**
 
-  * **Hetzner Cloud VPS (CX23, Falkenstein)** as the public-facing edge today. Runs nginx as a raw TCP **stream proxy** with **PROXY protocol** for ports 80 / 443 and forwards every byte over an encrypted **WireGuard tunnel** back to OPNsense, which routes the inner connection to BunkerWeb on the DMZ VLAN. Crucially, **TLS terminates at home, not at the VPS**, the Let's Encrypt private key never leaves the home BunkerWeb container, so a VPS compromise yields encrypted streams only. PROXY protocol preserves the real client IP through the chain so CrowdSec / rate-limiting / country blacklist all work on real visitors. Full provisioning runbook in [`Vaultwarden/vps/README.md`](Vaultwarden/vps/README.md).
+  * **Hetzner Cloud VPS (CX23, Falkenstein)** as the public-facing edge today. Runs nginx as a raw TCP **stream proxy** with **PROXY protocol** for ports 80 / 443 and forwards every byte over an encrypted **WireGuard tunnel** back to OPNsense, which routes the inner connection to BunkerWeb on the DMZ VLAN. Crucially, **TLS terminates at home, not at the VPS**, the Let's Encrypt private key never leaves the home BunkerWeb container, so a VPS compromise yields encrypted streams only. PROXY protocol preserves the real client IP through the chain so CrowdSec / rate-limiting / country blacklist all work on real visitors. Full provisioning runbook in [`vps/README.md`](vps/README.md).
   * **BunkerWeb** at home handles ACME (Let's Encrypt DNS-01 via Cloudflare API), TLS termination, security headers, country / user-agent blacklists, rate limiting, ModSecurity / CRS WAF, and the CrowdSec bouncer in one place
   * Three mutually-exclusive compose flavors. **What I run**: `docker-compose.public-dns01.yml` (direct host ports 80+443 + DNS-01, paired with the edge VPS doing TCP passthrough with PROXY protocol). The other two, `docker-compose.cf-tunnel.yml` (Cloudflare Tunnel + DNS-01) and `docker-compose.public-http01.yml` (direct host ports 80+443 + HTTP-01), are kept in the repo as reference for anyone evaluating different deployment options for their own setup, but I'm not running them
 * **Intrusion prevention**
@@ -185,10 +187,10 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
   * Bans enforced **inline at BunkerWeb** (returns 403), no separate Cloudflare Worker
 * **Outbound isolation**
 
-  * Egress is default-deny on the VM and routed through two upstream chokepoints, both on the **dmz-gw** VM, a small gateway alone in its own VLAN, so the Vault VM has no path to the home LAN at all ([`Vaultwarden/dmz-gw/`](Vaultwarden/dmz-gw/README.md)):
+  * Egress is default-deny on the VM and routed through two upstream chokepoints, both on the **dmz-gw** VM, a small gateway alone in its own VLAN, so the Vault VM has no path to the home LAN at all ([`dmz-gw/`](dmz-gw/README.md)):
 
     * **Squid** for HTTP / HTTPS egress (the Debian package, hardened to run without root), enforced against a domain allowlist (`vault_domains_allow_proxy.txt`) and open to the Vault VM only
-    * **Its own Pi-hole** for DNS, serving only the Vault VM: a strict allowlist with a `.*` deny, DoH-encrypted upstream to Quad9, and full per-query visibility via Wazuh (a sidecar turns every Vault VM query into an alert, rules in `Vaultwarden/wazuh-home/`)
+    * **Its own Pi-hole** for DNS, serving only the Vault VM: a strict allowlist with a `.*` deny, DoH-encrypted upstream to Quad9, and full per-query visibility via Wazuh (a sidecar turns every Vault VM query into an alert, rules in `wazuh/`)
 * **Backups & redundancy**
 
   * Daily encrypted backups via **[age](https://github.com/FiloSottile/age)** (pinned binaries, public-key-only on the VM) and cryptographically signed with **[minisign](https://jedisct1.github.io/minisign/)** for tamper detection
@@ -198,9 +200,9 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
   * `scripts/root_scripts/main.sh` orchestrates the nightly cycle: stop containers → encrypted + signed backup → image update → full system update → unconditional reboot, with per-phase logs and 30-day retention
   * `scripts/setups_scripts/` pins the `age` and `minisign` binaries during VM rebuild / version bumps
   * `scripts/poduser_scripts/start-containers.sh` runs at `@reboot` to bring the stack back up
-  * `scripts/truenas_scripts/truenas-script.sh` runs on the TrueNAS host to pull backups + logs and push them to Hetzner
+  * [`truenas/truenas-script.sh`](truenas/README.md) runs on the TrueNAS host to pull backups + logs and push the backups to Hetzner
 
-See [`Vaultwarden/README.md`](./Vaultwarden/README.md) for the full deployment, log-pipeline, and firewall documentation, [`Vaultwarden/REBUILD.md`](./Vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`Vaultwarden/RESTORE.md`](./Vaultwarden/RESTORE.md) for backup-restore instructions.
+See [`vaultwarden/README.md`](./vaultwarden/README.md) for the full deployment, log-pipeline, and firewall documentation, [`vaultwarden/REBUILD.md`](./vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`vaultwarden/RESTORE.md`](./vaultwarden/RESTORE.md) for backup-restore instructions.
 
 ---
 
@@ -216,7 +218,7 @@ Fabric-based Minecraft server with a **Velocity** proxy in front for proper Moja
 * **Mods**: not a published CurseForge / Modrinth modpack. Jars drop into `mods/` on the VM, and `itzg/minecraft-server` stages them into `/data/mods` on each boot. FabricProxy-Lite (+ its Fabric API dependency) is auto-installed from Modrinth via the `MODRINTH_PROJECTS` env var, matched to whatever MC + Fabric Loader versions you pinned in compose (the file ships with example values, change to suit your modpack).
 * **Backups**: `backup.sh` warns players via RCON, stops the stack, tars `data/` into `backups/`, restarts, and prunes old logs. Cron-driven.
 
-See [`Minecraft-Server/README.md`](./Minecraft-Server/README.md) for the full deployment runbook (VM, VPS, OPNsense), mod-add workflow, the CurseForge `AUTO_CURSEFORGE` alternative, and secret rotation.
+See [`minecraft-server/README.md`](./minecraft-server/README.md) for the full deployment runbook (VM, VPS, OPNsense), mod-add workflow, the CurseForge `AUTO_CURSEFORGE` alternative, and secret rotation.
 
 ---
 
@@ -240,7 +242,7 @@ See [`Minecraft-Server/README.md`](./Minecraft-Server/README.md) for the full de
 
 ### **Tailscale Windows VPN On-Demand**
 
-This setup has been **migrated to its own dedicated repository**; the folder here is kept only as a read-only pointer. See [`Tailscale Windows VPN on demand/README.md`](./Tailscale%20Windows%20VPN%20on%20demand/README.md) for the link.
+This setup has been **migrated to its own dedicated repository**, which also covers Linux: [DiogoF-Hub/Tailscale-vpn-on-demand](https://github.com/DiogoF-Hub/Tailscale-vpn-on-demand).
 
 ---
 
@@ -264,10 +266,10 @@ During a shutdown systemd stops everything, and services with no order between t
 
 | VM | Hook | What it does |
 | --- | --- | --- |
-| **Vaultwarden VM** | [`Vaultwarden/vault-shutdown.service`](Vaultwarden/vault-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`REBUILD.md`](Vaultwarden/REBUILD.md) Phase 14) |
-| **Pi-hole VM** | [`PiHole/pihole-shutdown.service`](PiHole/pihole-shutdown.service) | `docker compose down`, before Docker stops (install: [`PiHole/README.md`](PiHole/README.md) step 6) |
-| **dmz-gw** | [`Vaultwarden/dmz-gw/dmzgw-shutdown.service`](Vaultwarden/dmz-gw/dmzgw-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`dmz-gw/README.md`](Vaultwarden/dmz-gw/README.md)) |
-| **wazuh-home** | [`wazuh-home/shutdown/after-indexer.conf`](Vaultwarden/wazuh-home/shutdown/after-indexer.conf) | drop-in: the indexer stops last (install: [`wazuh-home/README.md`](Vaultwarden/wazuh-home/README.md)) |
+| **Vaultwarden VM** | [`vaultwarden/vault-shutdown.service`](vaultwarden/vault-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`REBUILD.md`](vaultwarden/REBUILD.md) Phase 14) |
+| **Pi-hole VM** | [`pihole/pihole-shutdown.service`](pihole/pihole-shutdown.service) | `docker compose down`, before Docker stops (install: [`pihole/README.md`](pihole/README.md) step 6) |
+| **dmz-gw** | [`dmz-gw/dmzgw-shutdown.service`](dmz-gw/dmzgw-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`dmz-gw/README.md`](dmz-gw/README.md)) |
+| **wazuh-home** | [`wazuh/shutdown/after-indexer.conf`](wazuh/shutdown/after-indexer.conf) | drop-in: the indexer stops last (install: [`wazuh/README.md`](wazuh/README.md)) |
 | **UniFi controller** | [`unifi/uosserver-stop-order.conf`](unifi/uosserver-stop-order.conf) | drop-in: `uosserver.service` (Ubiquiti's) stops the container before the uosserver user's systemd would kill it (install: [`unifi/README.md`](unifi/README.md#clean-shutdown)) |
 | **TrueNAS** | none | TrueNAS stops its own services and pool cleanly. Don't add files to its `/etc`, updates wipe them |
 
@@ -281,7 +283,7 @@ Each VM that starts at boot has its place in Proxmox's start order, so a VM only
 
 ## 🔐 SSH on every host (post-quantum, since 2026-12-10)
 
-After the NSA's December 2026 post-quantum advisory (it flags every elliptic curve except P-384 and P-521, and EdDSA, so Ed25519 too), every Linux host got the same three lines in its `sshd_config` (each host's copy is in its folder, e.g. [`Vaultwarden/vps/sshd_config-vps`](Vaultwarden/vps/sshd_config-vps)):
+After the NSA's December 2026 post-quantum advisory (it flags every elliptic curve except P-384 and P-521, and EdDSA, so Ed25519 too), every Linux host got the same three lines in its `sshd_config` (each host's copy is in its folder, e.g. [`vps/sshd_config-vps`](vps/sshd_config-vps)):
 
 | What | Setting | Why |
 |---|---|---|
@@ -296,30 +298,7 @@ After the NSA's December 2026 post-quantum advisory (it flags every elliptic cur
 * **Check every pull from TrueNAS in one go** (each fetcher with only its own key):
   `bash -c '. /root/truenas-script.env; for p in VM VPS DMZGW WAZUH PIHOLE NIDS PVE UNIFI; do u=${p}_USER h=${p}_HOST o=${p}_PORT k=${p}_SSH_KEY; if echo bye | sftp -o IdentitiesOnly=yes -b - -P "${!o}" -i "${!k}" "${!u}@${!h}" >/dev/null 2>&1; then echo "OK $p"; else echo "FAIL $p"; fi; done'`
 
-Exceptions: Proxmox keeps its own `root@pve-home` RSA key in `authorized_keys` (refused by the setting above; only a cluster would use it). UniFi's device SSH key is RSA-4096, because the controller only takes `ssh-rsa` or `ssh-ed25519`. The Hetzner Storage Box keeps its Ed25519 key: it has no SSH settings to change. OPNsense's own SSH is set in its web UI and also offers a post-quantum ML-DSA-44 host key, see [`opnsense/README.md`](opnsense/README.md#ssh-post-quantum-since-2026-12-10). TrueNAS's own SSH is below.
-
-### TrueNAS's own SSH
-
-TrueNAS (25.04, OpenSSH 9.2) rebuilds its `sshd_config` and writes its host keys from its own database at every start, so everything is set in the web UI (**System > Services > SSH**, **Credentials > Users > root**), never in the files:
-
-| Setting | Value | Why |
-|---|---|---|
-| TCP Port | `2222` | the same port as every host |
-| Password Login Groups | empty | with `root` in it, root could log in with a password (a `Match Group` block), even with password authentication off |
-| Allow Password Authentication | off | |
-| Weak Ciphers | empty | it had `NONE` (no encryption for bulk data) and `AES128-CBC`. The GUI shows a stored `NONE` as "None", which looks like an empty field: check with `midclt call ssh.config`, clear with `midclt call ssh.update '{"weak_ciphers": []}'` |
-| Auxiliary Parameters | see below | appended to the generated file (no `Match` block left, so they apply to everything) |
-| root > Authorized Keys | the Termius ECDSA P-521 key | TrueNAS writes `/root/.ssh/authorized_keys` from this field, so Termius's *Export to host* would be overwritten |
-
-```
-KexAlgorithms sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp521,ecdh-sha2-nistp384
-HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256
-PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521
-```
-
-* **Key exchange:** OpenSSH 9.2 has no ML-KEM, and Termius has no sntrup761 (with only sntrup761 its handshake fails with "Unable to exchange encryption keys"). So sntrup761 stays for OpenSSH clients and Termius falls back to ECDH on P-521 / P-384, the curves the advisory accepts. Not post-quantum for Termius until a TrueNAS update brings OpenSSH 9.9 or newer: then swap the line for the hosts' `mlkem768x25519-sha256,...`.
-* **Host key:** RSA-3072 (`SHA256:PIOJvhEh...`), not flagged by the advisory. A hand-made P-384 key would be overwritten from the database at the next start, and a separate file in `/etc` doesn't survive a TrueNAS update (sshd would then have no host key and not start).
-* **Check** (TrueNAS shell): `sshd -T | grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|ciphers) '`
+Exceptions: Proxmox keeps its own `root@pve-home` RSA key in `authorized_keys` (refused by the setting above; only a cluster would use it). UniFi's device SSH key is RSA-4096, because the controller only takes `ssh-rsa` or `ssh-ed25519`. The Hetzner Storage Box keeps its Ed25519 key: it has no SSH settings to change. OPNsense's own SSH is set in its web UI and also offers a post-quantum ML-DSA-44 host key, see [`opnsense/README.md`](opnsense/README.md#ssh-post-quantum-since-2026-12-10). TrueNAS's own SSH is set in its web UI too, see [`truenas/README.md`](truenas/README.md#its-own-ssh).
 
 ## 🔔 Monitoring and Discord alerts
 
@@ -340,7 +319,7 @@ log line on a VM ──► Wazuh agent ──► wazuh-home ──► decoder + 
 4. **A few rules are wired to the integrator.** The `<integration>` blocks in the manager's `ossec.conf` decide which alerts are handed to `custom-discord`, a single Python script (stdlib only).
 5. **`custom-discord` does the last step.** It drops what isn't worth a message (e.g. resolved DNS queries, repeats of the same firewall block within 3 minutes), builds a Discord embed, picks the channel's webhook, and adds an **@** only when something needs a look.
 
-The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations/discord-webhooks.json` (template: [`discord-webhooks.json.example`](Vaultwarden/wazuh-home/integrations/discord-webhooks.json.example)). Each Discord category has its own webhook bot (name + logo), so you can tell at a glance which host is talking. A channel whose webhook isn't set stays quiet; a host's maintenance report and #config-files fall back to Vaultwarden's #maintenance until theirs is set.
+The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations/discord-webhooks.json` (template: [`discord-webhooks.json.example`](wazuh/integrations/discord-webhooks.json.example)). Each Discord category has its own webhook bot (name + logo), so you can tell at a glance which host is talking. A channel whose webhook isn't set stays quiet; a host's maintenance report and #config-files fall back to Vaultwarden's #maintenance until theirs is set.
 
 ### The channels
 
@@ -358,7 +337,7 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | Vaultwarden | #firewall | OPNsense blocked a new connection from or to the Vault VM. |
 | Vaultwarden | #crowdsec | planned: CrowdSec doesn't feed Wazuh yet, so nothing posts here for now. |
 | Pi-Hole | #maintenance | the Pi-hole VM's nightly report: Docker images, APT, reboot or containers restarted, any problem (e.g. gravity update failed), and a newer `wazuh-agent` when one is out. |
-| Wazuh | #maintenance | wazuh-home's nightly report: APT, reboot, and **a newer Wazuh version** for the held packages (the cue for [`UPGRADE.md`](Vaultwarden/wazuh-home/UPGRADE.md)). |
+| Wazuh | #maintenance | wazuh-home's nightly report: APT, reboot, and **a newer Wazuh version** for the held packages (the cue for [`UPGRADE.md`](wazuh/UPGRADE.md)). |
 | VPS | #maintenance | the edge VPS's nightly report: APT, reboot, and an nginx update. |
 | dmz-gw | #maintenance | dmz-gw's nightly report: gravity, Podman images, APT, the Squid checks, reboot or containers restarted. |
 | NIDS | #maintenance | the Suricata sensor's nightly report: APT, reboot, the Pi's bootloader EEPROM. |
@@ -373,7 +352,7 @@ Maintenance colours: 🟢 OK, 🔵 OK with updated container images, 🟠 degrad
 - **wazuh-home itself being down.** It's the one that sends the messages, so if it's down, nothing arrives. Silence on a night with no 🟢 Wazuh report is the hint.
 - **A maintenance run that never started** (cron broken, VM off). The report fires when a run finishes. For the Vault VM, an external dead-man's switch (`DEADMAN_URL`) covers this.
 
-Rule IDs, decoders, the integrator and every `<integration>` block are in [`Vaultwarden/wazuh-home/`](Vaultwarden/wazuh-home/README.md); the per-channel table with the exact rules is in [`Vaultwarden/README.md` § Discord notifications](Vaultwarden/README.md#discord-notifications).
+Rule IDs, decoders, the integrator and every `<integration>` block are in [`wazuh/`](wazuh/README.md); the per-channel table with the exact rules is in [`vaultwarden/README.md` § Discord notifications](vaultwarden/README.md#discord-notifications).
 
 ---
 
