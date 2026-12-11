@@ -93,7 +93,7 @@ this VM tails this file; see wazuh/dns/pihole-agent.localfile.xml.
 Lives in its own subdirectory so logrotate can target the dir cleanly
 without globbing /var/log/. Rotation config: deployed by hand to
 /etc/logrotate.d/vault-dns; repo copy dmz-gw/logrotate-vault-dns
-(also in vaultwarden/README.md § Log Rotation → dmz-gw VM). Daily,
+(also in vaultwarden/docs/logging.md § Log Rotation → dmz-gw VM). Daily,
 keep 14, compress, copytruncate.
 """
 

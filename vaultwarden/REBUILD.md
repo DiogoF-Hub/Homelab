@@ -22,7 +22,7 @@ skip.
 ## Who this is for
 
 This runbook describes how to bring up a stack **exactly equal to the
-reference setup** described across `README.md`, the compose files, and
+reference setup** described across `README.md` and `docs/`, the compose files, and
 the scripts in this repo. If you want a 1:1 replica of that setup,
 same VM layout (Vaultwarden VM + `dmz-gw` VM running Pi-hole and
 Squid in its own VLAN + `wazuh-home` VM),
@@ -46,8 +46,8 @@ concrete. Adapt freely if your situation differs:
   pulls via the `fetcher` user from `/srv/backups/` + `/srv/logs/`,
   and that the second tier is genuinely off-site.
 - **Different SMTP provider than Mailjet** → adjust `.env`'s `SMTP_*`
-  group and the firewall rule for SMTP egress (rule 6 in the README's
-  DMZ table). Make sure the new provider's hostname is in
+  group and the firewall rule for SMTP egress (rule 6 in the DMZ table of
+  `docs/infrastructure.md`). Make sure the new provider's hostname is in
   `dmz-gw/squid/vault_domains_allow_proxy.txt` if SMTP runs through
   Squid, or whitelist it as a direct bypass like Mailjet currently is.
 - **Different reverse proxy / WAF** → if you're not using BunkerWeb,
@@ -88,7 +88,7 @@ What you should **not** adapt without thinking carefully:
 - The `fetcher` user's read-only access pattern (Phase 9), the
   point is that a stolen TrueNAS-side key can't pivot. Replacing it
   with `root` SSH access destroys that property silently.
-- The "minisign pubkey is NOT in the bundle" rule, see README §Backup
+- The "minisign pubkey is NOT in the bundle" rule, see docs/backups.md §Backup
   Bundle Structure for the rationale. Bundling the pubkey breaks the
   whole signature trust model.
 
@@ -146,7 +146,7 @@ server too; same logic.
   the gateway for every VLAN this stack uses (VLAN-DMZ for the
   Vaultwarden VM, VLAN-DMZGW for the dmz-gw VM, the management
   VLAN, etc.). OPNsense is where all the inter-VLAN rules from
-  README §DMZ Firewall Rules actually live.
+  docs/infrastructure.md §DMZ Firewall Rules actually live.
 - **VLANs created in OPNsense** and **trunked (802.1Q tagged) to your
   physical switches** over an uplink/trunk port. The switches in turn
   drop the right tag onto each port that hosts an endpoint, so a
@@ -180,13 +180,13 @@ server too; same logic.
   from GitHub releases), and, if you're testing restores from Windows,
   the pinned `age.exe` from the backup bundle.
 - The **age private identity file** (`identity.txt` from
-  README §Age Key Pair Generation, or wherever you keep it). **Without
+  docs/backups.md §Age Key Pair Generation, or wherever you keep it). **Without
   this the backups are unrecoverable.** Confirm you have it before
   starting.
 - The **minisign public key** (`minisign.pub`) on a trusted external
   medium (printed on paper, USB stick in a safe, password-manager
   attachment). The pubkey is **not** bundled inside backups, that's
-  deliberate; see `ideas.md` #1 (DONE stub) and README §Backup Bundle
+  deliberate; see `ideas.md` #1 (DONE stub) and docs/backups.md §Backup Bundle
   Structure. You need an externally-stored copy to verify any bundle.
 
 Secret inventory you must have on hand before Phase 10:
@@ -196,7 +196,7 @@ Secret inventory you must have on hand before Phase 10:
   carried over: since 2026-12-10 it's made on the VM itself (SLH-DSA,
   minisign 2.x), so a rebuilt VM gets a new key pair and you save its
   new public key as the trusted copy. Old bundles keep verifying with
-  the old public key. See README §Minisign Key Pair Generation.
+  the old public key. See docs/backups.md §Minisign Key Pair Generation.
 - Cloudflare API token (DNS-01 ACME challenge) *or* Cloudflare Tunnel
   token (the long string copied from the tunnel-creation screen in the
   Zero Trust dashboard, Phase 11 walks through getting it).
@@ -567,7 +567,7 @@ All eight sources also fan out to per-channel Discord via one
 Decoders, rules, sidecars, localfiles, and the integrator all live in
 [`wazuh/`](../wazuh/); follow its README for the full apply
 procedure (the `modsec-tail.service` and `pihole-ftl-tail.service` headers
-carry the per-host install commands, and README §Log Rotation has the
+carry the per-host install commands, and docs/logging.md §Log Rotation has the
 `modsec-events` + `vault-dns` logrotate text). Idea #7 in `ideas.md` covers
 what's still pending: shipping `vw-logs/` / `bw-logs/`, the no-run-in-25h
 deadman-equivalent rule, and FIM.
@@ -578,7 +578,7 @@ sub-section entirely.
 Install the agent + apt repo (from Wazuh's official install guide for
 the version you're standardising on), then hold it so the nightly
 updates never upgrade it unattended (the agent must never get ahead of
-the manager; README §Wazuh agent has the upgrade procedure):
+the manager; docs/logging.md §Wazuh agent has the upgrade procedure):
 
 ```bash
 sudo apt-mark hold wazuh-agent
@@ -672,7 +672,7 @@ Things to verify on dmz-gw before continuing:
 - The Vault policy on Pi-hole's **Default group** (the Vault VM is its
   only client): default adlist removed, the allowlist URL and the APEX
   regexes added, one Deny Regex `.*`, gravity updated. Steps in
-  [`../dmz-gw/README.md`](../dmz-gw/README.md) and README §DNS-layer
+  [`../dmz-gw/README.md`](../dmz-gw/README.md) and docs/egress.md §DNS-layer
   allowlist.
 - Sidecar daemon installed:
   `wazuh/sidecar/pihole/pihole-ftl-tail.py` at `/usr/local/sbin/`,
@@ -695,7 +695,7 @@ Things to verify on dmz-gw before continuing:
 
 ### Firewall (DMZ → both chokepoints)
 
-OPNsense (or equivalent), see README §DMZ Firewall Rules. The two
+OPNsense (or equivalent), see docs/infrastructure.md §DMZ Firewall Rules. The two
 relevant allows: rule 1 (`VLAN-DMZ → DMZGW:3128`, Squid) and rule 2
 (`VLAN-DMZ → DMZGW:53`, Pi-hole), where `DMZGW` is an alias for
 `192.168.55.2`. Rule 3 is the catch-all VLAN block, sitting **after**
@@ -731,7 +731,7 @@ Acquire::https::Proxy "http://192.168.55.2:3128";
 
 ### System-wide HTTP/HTTPS proxy (four files)
 
-Per README §System-Wide Proxy Configuration, a single `/etc/environment`
+Per docs/egress.md §System-Wide Proxy Configuration, a single `/etc/environment`
 entry is **not enough**. systemd doesn't read it, sudo strips it, and
 interactive shells don't always pick it up. Four files are needed.
 
@@ -885,7 +885,7 @@ sudo su - poduser -c 'podman info'   # should run without root, no errors; exit 
 ```
 
 Repo copies as deployed: [`host-config/registries.conf`](host-config/registries.conf),
-[`host-hardening/rootless-podman.conf`](host-hardening/rootless-podman.conf) (why port 80: README § Host Tuning).
+[`host-hardening/rootless-podman.conf`](host-hardening/rootless-podman.conf) (why port 80: docs/infrastructure.md § Host Tuning).
 `poduser` is out of the `users` group since 2026-11-24, like on dmz-gw.
 
 Add the `pcup` / `pcdown` helpers system-wide so any user managing the
@@ -896,7 +896,7 @@ compose files print every env var on `up`):
 sudo nano /etc/profile.d/podman_compose_aliases.sh
 ```
 
-Paste (per README §Global Podman Compose Aliases; repo copy:
+Paste (per docs/deployment.md §Global Podman Compose Aliases; repo copy:
 [`host-config/podman_compose_aliases.sh`](host-config/podman_compose_aliases.sh)):
 
 ```bash
@@ -1027,7 +1027,7 @@ other than `600`, fix it now rather than at the next `main.sh` run.
 
 - **`age-recipient.txt`**, the age **public** key (one line starting
   `age1pq1...`, post-quantum since 2026-12-10; a plain `age1...` key
-  makes the backup log warn). Generated on a clean machine per README §Age Key Pair
+  makes the backup log warn). Generated on a clean machine per docs/backups.md §Age Key Pair
   Generation; copy only the public line into this file. The matching
   **private** key (`identity.txt`) **never** lands on this VM, keep
   it on a USB stick / printed paper / encrypted offline backup.
@@ -1037,11 +1037,11 @@ other than `600`, fix it now rather than at the next `main.sh` run.
   the VM so `backup.sh` can sign each bundle unattended. Generate with
   **no passphrase**, `lib.sh`'s `MINISIGN_KEY_PASSPHRASE_FILE` is
   intentionally empty (see the `lib.sh` comments around line 132 for
-  why). Procedure: README §Minisign Key Pair Generation.
+  why). Procedure: docs/backups.md §Minisign Key Pair Generation.
 - **`minisign.pub`**, the matching minisign **public** key. Also
   distribute this to every verifier (workstation, TrueNAS,
   restore-test machine). The pubkey embedded in any bundle's manifest
-  is a lookup hint, **not** a trust anchor, see README §Backup Bundle
+  is a lookup hint, **not** a trust anchor, see docs/backups.md §Backup Bundle
   Structure.
 - No `DECRYPT.txt` any more (removed 2026-12-11): bundles carry no
   instructions, restores follow [`RESTORE.md`](RESTORE.md), kept in the
@@ -1052,7 +1052,7 @@ other than `600`, fix it now rather than at the next `main.sh` run.
 The TrueNAS-side `truenas-script.sh` pulls daily bundles + phase logs
 via `scp` from the Vaultwarden VM. It uses a purpose-built unprivileged
 account called `fetcher` rather than root, so a stolen TrueNAS-side key
-can't pivot anywhere on the VM. See README §Off-site replication for
+can't pivot anywhere on the VM. See docs/automation.md §Off-site replication for
 the full design rationale.
 
 Reference end-state (a `/etc/passwd` line straight from a working
@@ -1343,8 +1343,8 @@ banned IPs at the VPS edge)"; the template config lives at
 [`../vps/crowdsec/crowdsec-firewall-bouncer.yaml`](../vps/crowdsec/crowdsec-firewall-bouncer.yaml).
 The matching OPNsense pass rule on the `VPS_TUNNEL` interface
 (`10.10.10.1 -> 192.168.50.3:8080`) is in the firewall table in
-the [VPS README](../vps/README.md) and in the main
-[Vaultwarden README](README.md) § "Inbound from the edge VPS via
+the [VPS README](../vps/README.md) and in
+[`docs/infrastructure.md`](docs/infrastructure.md#inbound-from-the-edge-vps-via-wireguard) § "Inbound from the edge VPS via
 WireGuard".
 
 ## Phase 12, First boot of the stack
@@ -1381,7 +1381,7 @@ What to watch for on first boot, in order:
 `vaultwarden`, and (for `cf-tunnel` only) `cloudflared` all healthy.
 
 Test the vault loads over HTTPS from your workstation. ModSecurity ships
-`On` (actively blocking) in the compose (see README §ModSecurity / OWASP
+`On` (actively blocking) in the compose (see docs/bunkerweb.md §ModSecurity / OWASP
 CRS), so a request crossing the CRS blocking threshold is rejected (403);
 every rule match is also logged to `/srv/bw-logs/modsec_audit.log`. If you
 hit a legit false positive during initial bring-up, roll back to
@@ -1389,7 +1389,7 @@ hit a legit false positive during initial bring-up, roll back to
 
 ### CrowdSec Web UI (port 7001)
 
-README § CrowdSec Web UI has the design. On a fresh `crowdsec-db` volume
+docs/crowdsec.md § CrowdSec Web UI has the design. On a fresh `crowdsec-db` volume
 the Web UI can't log into LAPI until its watcher machine exists, so
 register it once (same password as `CROWDSEC_WEBUI_PASSWORD` in `.env`),
 then restart the UI:
@@ -1405,7 +1405,7 @@ podman exec crowdsec cscli machines list                 # crowdsec-web-ui, hear
 Then, in this order:
 
 1. OPNsense: pass the admin workstation → `192.168.50.3:7001/tcp` (next to
-   the 7000 rule, README § Admin Web UI access).
+   the 7000 rule, docs/infrastructure.md § Admin Web UI access).
 2. Open `https://vaultwarden-home:7001` **right away** and create the admin
    account, then enable TOTP. Until an account exists, whoever opens the
    page first gets to create it.
@@ -1598,7 +1598,7 @@ This is where you verify the rebuild worked. Not theoretical, do it.
        -x vw-data-backup-YYYY-MM-DD.tar.gz.age.minisig2
    ```
    (Bundles from before 2026-12-10: the old Ed25519 public key and
-   `.minisig`, see README §Key rotation 2026-12-10.)
+   `.minisig`, see docs/backups.md §Key rotation 2026-12-10.)
    Expected: `Signature and comment signature verified`. Anything else
    → **stop**, the bundle is tampered or you're looking at the wrong
    pubkey.
@@ -1640,7 +1640,7 @@ start. Log into [app.crowdsec.net](https://app.crowdsec.net) → Security
 Engines → verify your instance is listed and reporting.
 
 Then subscribe the engine to the blocklists listed in
-[`README.md` § Blocklists](README.md#blocklists) (Blocklists → Catalog,
+[`docs/crowdsec.md` § Blocklists](docs/crowdsec.md#blocklists) (Blocklists → Catalog,
 free tier). The subscriptions live only in the console, not in the
 compose file, so a re-enrolled engine starts with none of them.
 
@@ -1666,7 +1666,7 @@ is how those exclusions were built and how to add a new one if a false
 positive surfaces (roll back to `DetectionOnly` first if a FP is blocking
 real traffic).
 
-Per README §ModSecurity / OWASP CRS:
+Per docs/bunkerweb.md §ModSecurity / OWASP CRS:
 
 1. Exercise the stack normally for ≥1 week (login, vault edits,
    attachment uploads, sends, admin panel browse).
@@ -1684,13 +1684,12 @@ Per README §ModSecurity / OWASP CRS:
    after the audit log ran clean). Roll it back to `DetectionOnly` and
    recreate if you hit a legit FP during initial bring-up.
 5. `paranoia.conf` ships detection AND blocking at PL2 (blocking raised
-   2026-11-20, see the README § Paranoia levels). On a fresh rebuild with
+   2026-11-20, see docs/bunkerweb.md § Paranoia levels). On a fresh rebuild with
    new clients, watch Discord for 🛑 "blocked a Bitwarden client" for the
    first days; rolling back is `blocking_paranoia_level=1` + restart.
 
-Known exclusions table (currently just rule **911100** for
-PUT/PATCH/DELETE method allowance) lives in the README, grow it as
-you discover false positives.
+Known exclusions table (one row per excluded CRS rule) lives in
+`docs/bunkerweb.md`, grow it as you discover false positives.
 
 ## Phase 18, Post-deploy checklist
 

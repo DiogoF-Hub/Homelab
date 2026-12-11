@@ -474,7 +474,7 @@ services:
       TZ: "${TZ}"
       # Login to LAPI as a watcher machine, registered once with
       # `cscli machines add crowdsec-web-ui --password ... -f /dev/null`
-      # (lives in the crowdsec-db volume; README § CrowdSec Web UI).
+      # (lives in the crowdsec-db volume; docs/crowdsec.md § CrowdSec Web UI).
       CONFIG_INSTANCE_ID: "vault"
       CONFIG_INSTANCE_NAME: "Vault VM"
       CONFIG_INSTANCE_LAPI_URL: "http://crowdsec:8080"

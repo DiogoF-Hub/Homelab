@@ -176,7 +176,7 @@ Four records, all proxied OFF (grey cloud):
 The apex records exist only for HSTS preload: hstspreload.org requires
 the bare domain itself to serve HTTPS with the HSTS header, and drops
 the entry if it can't connect. BunkerWeb answers the apex with a tiny
-JSON status on `/` and 404 everywhere else (see the main README,
+JSON status on `/` and 404 everywhere else (see `vaultwarden/docs/bunkerweb.md`,
 § Apex domain). The VPS needs no change for it: the stream proxy
 forwards 80/443 without looking at SNI, and BunkerWeb picks the vhost.
 
@@ -262,7 +262,7 @@ Same as the home VM (2026-11-19), same content; this folder has its own copies:
 
 ### Kernel modules blocked
 
-One `/etc/modprobe.d/` file per vulnerability, each line `install <module> /bin/false`, same set as the home VM (`vaultwarden/README.md` § Base hardening pass has the reasons). An unprivileged process could otherwise get these modules auto-loaded just by opening the matching socket type, which is how those local-root bugs get reached. Nothing on the VPS uses any of them (WireGuard doesn't need IPsec's `esp4` / `esp6`).
+One `/etc/modprobe.d/` file per vulnerability, each line `install <module> /bin/false`, same set as the home VM (`vaultwarden/docs/hardening.md` § Base hardening pass has the reasons). An unprivileged process could otherwise get these modules auto-loaded just by opening the matching socket type, which is how those local-root bugs get reached. Nothing on the VPS uses any of them (WireGuard doesn't need IPsec's `esp4` / `esp6`).
 
 | File | Blocks | Added | Why |
 |---|---|---|---|
@@ -290,7 +290,7 @@ The VPS nginx itself isn't reachable by those nginx bugs: it's a pure `stream` p
 
 ### Audit tools and libpam-tmpdir
 
-Same set as the Vault VM (`vaultwarden/README.md` § Base hardening pass has
+Same set as the Vault VM (`vaultwarden/docs/hardening.md` § Base hardening pass has
 what each one does), added 2026-11-24:
 
 ```bash
@@ -1276,9 +1276,9 @@ config-management push.
 
 ## Cross-references
 
-- [`../vaultwarden/README.md`](../vaultwarden/README.md): main Vaultwarden documentation,
-  has the broader architecture context, log pipeline, and
-  operational sections
+- [`../vaultwarden/README.md`](../vaultwarden/README.md): the Vaultwarden overview; its
+  [`docs/`](../vaultwarden/docs/) have the broader architecture context, log pipeline,
+  and operational sections
 - [`../vaultwarden/REBUILD.md`](../vaultwarden/REBUILD.md): full-stack rebuild runbook;
   the VPS is provisioned as part of a phase that references this
   folder

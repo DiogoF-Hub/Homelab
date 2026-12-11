@@ -1,0 +1,246 @@
+# BunkerWeb: reverse proxy, WAF and security headers
+
+[← Vaultwarden overview](../README.md)
+
+Everything between a client and Vaultwarden: TLS and ACME, the blacklists and rate limits, the custom nginx configs (apex domain, HSTS preload), the blocking ModSecurity / OWASP CRS WAF with every exclusion, and the security headers.
+
+## 🛡️ BunkerWeb Reverse Proxy + WAF
+
+[BunkerWeb](https://www.bunkerweb.io/) is an nginx-based all-in-one reverse proxy that bundles ACME, security headers, country/UA blacklists, rate limiting, ModSecurity (CRS), and CrowdSec bouncer plugins behind a single configuration surface. It replaces the previous Caddy + Certbot + Cloudflare Worker bouncer combination.
+
+The image used in all three compose flavors is the **`bunkerity/bunkerweb-all-in-one`** flavor (single container; no separate scheduler/UI/db), tracking **`:latest`**.
+
+#### Why `:latest`, and what it costs
+
+Deliberate: security fixes land without a manual version bump, which for an internet-facing WAF matters more here than reproducibility does. Currently resolves to **BunkerWeb 1.6.13** (image built 2026-07-16), shipping **OWASP CRS 4.27.0**. Two consequences worth having written down:
+
+* **CRS can change version on any pull, with no changelog gate.** `paranoia.conf` depends on the CRS **v4** variable names `tx.blocking_paranoia_level` and `tx.detection_paranoia_level`. Those were already renamed once, from `tx.paranoia_level` / `tx.executing_paranoia_level` in CRS 3.3.x, with no back-compatibility mapping in either direction. If a future CRS renames them again, `paranoia.conf` silently becomes a no-op: detection drops to PL1, every PL2 exclusion becomes dead weight, and nothing errors. The audit log simply goes quiet, which under the promotion gate below reads as success. This is the single most important reason the post-pull check exists.
+* **`:latest` only moves when you pull.** `podman-compose down` followed by `up -d` reuses the local image, so the tag by itself guarantees nothing about freshness. The nightly `docker-update.sh` is what actually advances it.
+
+Post-pull verification commands (BunkerWeb version, CRS version, and proof that paranoia is genuinely at PL2) are in `MONITORING.local.md` § "Post-pull image check". Run it after any image bump.
+
+### **Built-in features used**
+
+| Feature | Configuration | What it does |
+|---------|---------------|--------------|
+| **ACME** | `AUTO_LETS_ENCRYPT: yes`, `LETS_ENCRYPT_CHALLENGE: dns` (or `http`), `LETS_ENCRYPT_DNS_PROVIDER: cloudflare` | Issues + renews Let's Encrypt certs. DNS-01 in `cf-tunnel` and `public-dns01`; HTTP-01 in `public-http01`. |
+| **Reverse proxy** | `USE_REVERSE_PROXY: yes`, `REVERSE_PROXY_HOST: http://vaultwarden:8080`, `REVERSE_PROXY_WS: yes` | Proxies all traffic to Vaultwarden. WS support is required for `/notifications/hub`. |
+| **TLS hardening** | `SSL_PROTOCOLS: TLSv1.3`, `SSL_CIPHERS_LEVEL: modern` | TLS 1.3 only (since 2026-12-08; TLS 1.2 had no post-quantum key exchange, so it was dropped, along with the `SSL_CIPHERS_CUSTOM` TLS 1.2 suite order); PQC hybrid key exchange (`SSL_ECDH_CURVE` defaults to `auto`, which selects X25519MLKEM768 on OpenSSL 3.5+). SSL Labs: **A** since this change (re-scan 2026-12-08), down from A+ with TLS 1.2 on; dropping TLS 1.2 was the only change. Kept on purpose: post-quantum key exchange for every client matters more than the grade, all the more after the Dec 2026 NSA post-quantum advisory. |
+| **Real client IP** | `USE_REAL_IP: yes`, `REAL_IP_HEADER: CF-Connecting-IP`, `REAL_IP_FROM: 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16` | `cf-tunnel` only: trusts Cloudflare's `CF-Connecting-IP` from the `cloudflared` hop. The two `public-*` flavors don't set this; BunkerWeb sees the real socket IP and forwards as `X-Forwarded-For`. |
+| **Country blacklist** | `BLACKLIST_COUNTRY: CN RU KP IR SY CU VE BY` | Geo-blocks at the proxy. |
+| **UA blacklist** | `BLACKLIST_USER_AGENT: python-requests python-urllib python-httpx httpx wget go-http-client libwww-perl masscan` (plus BW's own auto-fetched list) | Blocks scripted clients and known bad UAs. |
+| **DNSBL** | `USE_DNSBL: yes`, `DNSBL_LIST: bl.blocklist.de dnsbl.dronebl.org` | Checks source IPs against public abuse lists. |
+| **BunkerNet** | `USE_BUNKERNET: "no"` | **Disabled** (October 2026). BunkerNet is BunkerWeb's community threat sharing: it pulled ~100 shared bad IPs and reported this instance's attackers upstream. The list download and the reports go through the scheduler (Python, uses the proxy, so Squid), but each nginx worker also pings `api.bunkerweb.io` on every start/reload straight from Lua (`resty.http`, which has no proxy option), so that ping skipped Squid, got dropped by OPNsense and logged `bunkernet:init_worker() ... timeout`. Earlier this was put down to slowness on bunkerity's side; the firewall log (#firewall alerts, `212.47.236.2` = `api.bunkerweb.io`) showed it never left the DMZ. Nothing was lost by turning it off: CrowdSec's community blocklist is far larger and already covers the same ground. |
+| **Rate limit** | `USE_LIMIT_REQ: yes`, `LIMIT_REQ_RATE: 5r/s`; `LIMIT_REQ_URL_1: ^/api/config$` at `LIMIT_REQ_RATE_1: 30r/s`; `LIMIT_REQ_URL_2: ^/icons/` at `LIMIT_REQ_RATE_2: 50r/s` | Per-IP throttle, no burst (BunkerWeb 1.6.x dropped `LIMIT_REQ_BURST`). Two routes get higher rates because the Bitwarden iOS app bursts them: ~20 parallel `/api/config` calls on unlock, and one `/icons/<domain>/icon.png` per entry while scrolling. Both are unauthenticated and cheap (icons are a redirect to the Bitwarden icon service). |
+| **bad_behavior** | `USE_BAD_BEHAVIOR: no` | **Disabled**, naive non-200 counter false-positives on Vaultwarden's `/admin/diagnostics`. CrowdSec's scenario-based detection covers this surface instead. |
+| **ModSecurity / CRS** | `USE_MODSECURITY: yes`, `USE_MODSECURITY_CRS: yes`, `MODSECURITY_SEC_RULE_ENGINE: On` | Engine is **On** (actively blocking) as of 2026-06-16; a request crossing the CRS blocking threshold is rejected (403). Every rule match is still written to `modsec_audit.log`. Exclusions for Vaultwarden's API were tuned + verified against live traffic before the flip; rollback to `DetectionOnly` is trivial if a false positive surfaces. Full detail in the [ModSecurity / OWASP CRS section](#-modsecurity--owasp-crs-blocking-tuned). |
+| **CrowdSec bouncer** | `USE_CROWDSEC: yes`, `CROWDSEC_API: http://crowdsec:8080`, `CROWDSEC_MODE: live`, `CROWDSEC_CACHE_EXPIRATION: 60` | Looks up each client IP in CrowdSec LAPI on demand (verdict cached 60s); enforces bans inline (returns 403). Not `stream`: that mode re-downloaded the full ~115k-IP decision list on every 15s poll (~70 MB/min, memory spikes in the 192M crowdsec container). |
+| **Server header suppression** | `REMOVE_HEADERS: Server Via X-Powered-By X-AspNet-Version X-AspNetMvc-Version` | Removes server-identification headers. |
+| **Error-body passthrough** | `INTERCEPTED_ERROR_CODES: ""` | Empty override, BW does NOT replace upstream 4xx/5xx responses with branded HTML pages. Required so Vaultwarden's API JSON error bodies pass through to Bitwarden clients. |
+| **Allowed HTTP methods** | `ALLOWED_METHODS: "GET\|POST\|HEAD\|PUT\|PATCH\|DELETE\|OPTIONS"` | Override BW's default (`GET\|POST\|HEAD`). Vaultwarden's API uses PUT (cipher edit + soft-delete to trash via `/api/ciphers/<id>/delete`), PATCH, DELETE, and OPTIONS (CORS preflight from web vault + browser extensions). Without this override, every vault edit 405s at the nginx layer before ModSec or Vaultwarden ever sees the request. Pipe-separated (regex alternation, not commas/spaces). |
+
+### **Custom configs (`bunkerweb/custom-configs/`)**
+
+Mounted at `/data/configs/` inside the container, BunkerWeb's native ingest path. The scheduler scans `/data/configs/<type>/`, writes into its DB, and renders to `/etc/bunkerweb/configs/` (which is internal and writable). Mount is `rw` (not `ro`) because BW's entrypoint creates per-type subdirs on boot.
+
+| File | Type / scope | Purpose |
+|------|--------------|---------|
+| `server-http/headers-passthrough-apply.conf` | server-http | **Owns all outbound security headers** (HSTS, COOP, Referrer-Policy, Permissions-Policy, X-Content-Type-Options) using `more_set_headers`. Bypasses BW's env-var headers plugin to insulate against version-to-version drift in BW's emission rules. |
+| `http/headers-upstream-passthrough.conf` | http | http-scope `map` directives that capture Vaultwarden's `X-Frame-Options` and `Content-Security-Policy` from upstream so the apply file can pass them through (preserving Vaultwarden's per-endpoint control, e.g., the Duo iframe on `/2fa-connector.html`). |
+| `server-http/security-txt-lang.conf` | server-http | nginx `location` blocks for `/.well-known/security.txt` and `/robots.txt`; redirects `/security.txt` to the canonical path; re-applies headers (nginx `add_header` in a `location` replaces parent headers, so they must be repeated). |
+| `server-http/ipcheck.conf` | server-http | `/__ipcheck` debug endpoint returning the caller's `$remote_addr` as JSON. Bookmark it to verify the PROXY-protocol → realip chain end to end; an RFC1918 address in the response means `REAL_IP_FROM` has stopped covering the bridge podman is SNAT'ing from. |
+| `http/crowdsec-web-ui.conf` | http | Plain nginx `server` on `:7001` (TLS with the `/ui-tls` cert) proxying to the CrowdSec Web UI at `10.89.1.50:3000`, with its own log files. Not a BunkerWeb service, so none of BW's checks run there; LAN admin only. See [CrowdSec Web UI](crowdsec.md#crowdsec-web-ui). |
+| `http/apex.conf` | http | Bare-apex support: `map $host $bw_apex_backend` (the apex is the only served name with exactly one dot) plus a loopback-only `server` on `127.0.0.1:18080` returning `{"status": "ok"}` on `/` and a JSON 404 elsewhere. See [Apex domain](#apex-domain-hsts-preload) below. |
+
+`bunkerweb/apex-dispatch.conf` sits **outside** `custom-configs/` on purpose: it is mounted on its own and included **inside** BunkerWeb's generated `location /` through `REVERSE_PROXY_INCLUDES`. Anything in `custom-configs/server-http/` lands at server level, where it must not run.
+
+#### Apex domain (HSTS preload)
+
+The domain is submitted to [hstspreload.org](https://hstspreload.org/), which requires the **bare apex** (not just the vault subdomain) to redirect HTTP to HTTPS on the same host and to answer on HTTPS with a valid cert and `Strict-Transport-Security` with `max-age>=31536000; includeSubDomains; preload`. If the apex doesn't resolve or doesn't answer, the check fails with `domain.tls.cannot_connect` and the entry is dropped from the list.
+
+The real domain appears **nowhere in the repo**, only in `.env`:
+
+* **`SERVER_NAME` lists both names**, e.g. `SERVER_NAME="vault.example.com example.com"`. BunkerWeb turns each name into its own service, with its own server block and its own Let's Encrypt cert (two certs via DNS-01, each covering one name and renewing on its own schedule; the scheduler logs "2 service(s)"). Every setting is global, so both services get the same controls and every apex request goes through exactly the same pipeline as a vault request: HTTP→HTTPS redirect, country / UA / rDNS blacklists, DNSBL, CrowdSec bouncer, ModSecurity, rate limiting, and the headers from `headers-passthrough-apply.conf`.
+* **Only the proxy backend differs.** `http/apex.conf` maps `$host` to a backend by shape, not by name: exactly one dot means the apex. Only names in `SERVER_NAME` reach these server blocks (`DISABLE_DEFAULT_SERVER`), so that can only be the apex; the vault must therefore stay on a subdomain. `apex-dispatch.conf`, included inside the proxy `location /`, then does `set $backend0 …` so `proxy_pass` goes to `127.0.0.1:18080` instead of Vaultwarden.
+* **The backend** is a loopback-only `server` in the same file: `/` returns `{"status": "ok"}`, anything else a JSON 404, and any method but GET / HEAD a JSON 405 (since 2026-11-18: the shared server block has to allow PUT / PATCH / DELETE / OPTIONS for Vaultwarden, so before that a POST to the apex got 200). It has `access_log off` and `modsecurity off` because the front server already logged and inspected the request; otherwise every apex hit would also be logged as coming from `127.0.0.1`.
+* **Why not a `rewrite` to a dedicated location** (the first attempt): `rewrite … last` marks the request *internal*, and BunkerWeb's `access_by_lua` skips internal requests entirely. On 2026-09-27 that let `http://` on the apex serve 200 instead of 301, and a blacklisted `python-requests` UA got 200 on the apex versus 403 on the vault. Swapping only the backend keeps it an ordinary proxied request.
+* **Coupling to watch:** `$backend0` is the variable BunkerWeb's reverse-proxy template uses (`set $backend0 …; proxy_pass $backend0;`). If an upgrade renames it, the apex silently falls through to Vaultwarden; the first curl below catches that.
+* Explicit locations that match before `location /` (`/robots.txt`, `/.well-known/security.txt`, `/__ipcheck`, BunkerWeb's ACME challenge path) are served on the apex too, which is harmless and keeps HTTP-01 working on the `public-http01` flavor. `/__ipcheck` and the `/security.txt` redirect answer GET / HEAD only (405 otherwise, checked in their Lua content handlers); the two file-served ones already get that from nginx's static handler.
+* **DNS:** `A` + `AAAA` for the apex point at the edge VPS, grey cloud, same as the vault hostname. Nothing changes on the VPS or OPNsense: the stream proxy forwards 80/443 without reading SNI. On the `cf-tunnel` flavor the apex would also need its own Public Hostname in the tunnel config.
+
+Verify after deploying (substitute your domain):
+
+```bash
+curl -sI https://example.com/ | grep -i strict-transport         # HSTS present
+curl -s  https://example.com/                                     # {"status": "ok"}
+curl -s -o /dev/null -w '%{http_code}\n' https://example.com/x   # 404
+curl -s -o /dev/null -w '%{http_code}\n' http://example.com/     # 301 to https
+curl -s -o /dev/null -w '%{http_code}\n' -A python-requests/2 https://example.com/   # 403 (blacklists apply)
+curl -s 'https://hstspreload.org/api/v2/preloadable?domain=example.com'  # no errors
+```
+
+#### Phase gotcha: never serve a `location` with a bare `return`
+
+nginx runs each request through ordered phases, and **`return` fires in the `REWRITE` phase**, which finalizes the request and skips everything after it:
+
+```
+POST_READ      <- realip (PROXY protocol -> $remote_addr)
+SERVER_REWRITE
+FIND_CONFIG
+REWRITE        <- `return` finalizes HERE, all later phases skipped
+POST_REWRITE
+PREACCESS      <- limit_req (LIMIT_REQ_RATE)
+ACCESS         <- access_by_lua: ALL of BunkerWeb's blocking
+POST_ACCESS
+PRECONTENT
+CONTENT        <- alias / proxy_pass / content_by_lua_block serve HERE
+LOG
+```
+
+So a location whose body is `return 200 '...'` or `return 301 /elsewhere` bypasses the country / user-agent / rDNS blacklists, the in-stack CrowdSec bouncer, ModSecurity/CRS, DNSBL, `ALLOWED_METHODS`, **and** `limit_req` — it answers 200 to clients every other route denies.
+
+Found on 2026-08-09 while confirming a new `BLACKLIST_COUNTRY` entry: the same blocked client got 403 on `/robots.txt` and 200 on `/__ipcheck`. Both `/__ipcheck` and the `/security.txt` redirect now use `content_by_lua_block` (a **content**-phase handler) so they inherit every control. Routes served by `alias` or `proxy_pass` are content-phase already and were never affected.
+
+The edge CrowdSec firewall bouncer on the VPS was never bypassed either way — it drops banned IPs in nftables before the packets reach nginx at all. The country blacklist has no such edge equivalent, which is why geo-blocked clients were the ones reaching `/__ipcheck`.
+
+ModSecurity-specific custom configs (`modsec-crs/paranoia.conf`, `modsec-crs/exclusions-before-crs.conf`, `modsec/exclusions-after-crs.conf`) are documented in the dedicated [ModSecurity / OWASP CRS section](#-modsecurity--owasp-crs-blocking-tuned) below.
+
+---
+
+## 🧪 ModSecurity / OWASP CRS (blocking, tuned)
+
+> **Current state: the WAF is actively blocking.** As of 2026-06-16 the engine is set to `MODSECURITY_SEC_RULE_ENGINE: On` in all three compose files, so a request that crosses the CRS blocking threshold is now rejected (403), not just logged. Every rule match is still written to `/srv/bw-logs/modsec_audit.log` for review.
+>
+> How it got here: the engine ran in `DetectionOnly` for nearly two months while the Vaultwarden API exclusions were tuned. `modsec_audit.log` only retains 7 days (logrotate keeps the live file plus 7 rotated `.gz`), and that window showed only external scanners crossing the CRS blocking verdict (rule 949110), no legitimate traffic. The Vaultwarden API exclusions (below) were verified active against real live traffic, a genuine `/api/ciphers` sync and an `/admin/config` save, both returned HTTP 200 and both stayed sub-threshold. Only then was the engine flipped from `DetectionOnly` to `On`.
+>
+> Rollback is trivial if a legitimate false positive ever surfaces: set `MODSECURITY_SEC_RULE_ENGINE` back to `DetectionOnly` in the compose file and recreate the container. ModSecurity now sits alongside CrowdSec (scenario-driven IP bans) and BunkerWeb's other plugins (country / UA / DNSBL / rate limit) as an active defence layer, not just a logging tripwire.
+
+### Configuration files
+
+Three custom configs in `bunkerweb/custom-configs/` carry the CRS tuning:
+
+| File | Type / scope | Purpose |
+|------|--------------|---------|
+| `modsec-crs/paranoia.conf` | modsec-crs | Sets CRS's `tx.detection_paranoia_level` and `tx.blocking_paranoia_level`. Detection and blocking both at **PL2** since 2026-11-20 (see [Paranoia levels](#paranoia-levels-detection-pl2-blocking-pl2) for how the flip was gated and how to roll back). |
+| `modsec-crs/exclusions-before-crs.conf` | modsec-crs (phase 1) | **Preferred location** for request-side exclusions (rule IDs <950). Sets `tx.allowed_methods` to include PUT/PATCH/DELETE; a layered fallback at the ModSec layer. The actual upstream method gate is BunkerWeb's own `ALLOWED_METHODS` env-var (set in compose); this exclusion ensures that once `MODSECURITY_SEC_RULE_ENGINE` flips from `DetectionOnly` to `On`, CRS rule 911100 doesn't re-introduce a block on Vaultwarden's PUT/PATCH/DELETE traffic. |
+| `modsec/exclusions-after-crs.conf` | modsec (phase 3) | Response-side exclusions (rule IDs 95x / 98x). Files ship with commented templates for the common Vaultwarden false positives, uncomment them only after the matching rule actually fires in `modsec_audit.log`. |
+
+### Tuning workflow
+
+1. Exercise real traffic against the stack (login, vault edit, attachment upload, send create, admin panel browse, etc.).
+2. Tail `/srv/bw-logs/modsec_audit.log` and look for entries logging rule matches against legitimate requests. Capture the rule ID.
+3. Add (or uncomment) an exclusion in the matching phase file:
+    * Request-side rule (rule ID <950) → `exclusions-before-crs.conf`
+    * Response-side rule (rule ID 95x / 98x) → `exclusions-after-crs.conf`
+4. Restart the proxy:
+    ```bash
+    podman-compose -f docker-compose.public-dns01.yml restart bunkerweb
+    ```
+5. Repeat the action that triggered the false positive. Confirm the rule no longer fires.
+6. **Done (2026-06-16):** after nearly two months in `DetectionOnly` (with `modsec_audit.log`'s 7-day retention window consistently showing only external scanners crossing the blocking threshold) and the exclusions verified against live `/api/ciphers` + `/admin/config` traffic, `MODSECURITY_SEC_RULE_ENGINE` was flipped from `DetectionOnly` to `On` in all three compose files. Rollback to `DetectionOnly` + recreate stays available if a legit FP surfaces.
+
+### Paranoia levels: detection PL2, blocking PL2
+
+`paranoia.conf` sets `tx.detection_paranoia_level=2` and `tx.blocking_paranoia_level=2`: every PL1 and PL2 rule that fires counts toward the inbound score, and 5 blocks. Blocking was raised from PL1 on **2026-11-20**. PL3 is not planned.
+
+**What PL2 blocking adds:** 90 rules on top of PL1's 214, concentrated in exactly the two categories that produce every false positive in this stack, SQLi (31 of the 90) and RCE (19). Those are the rules that trip on encrypted blobs, base64 `==` padding, JWTs and argon2id hashes, which is to say on ordinary Vaultwarden traffic. CPU was never the concern: detection already ran at PL2, and upstream CRS documents that raising detection costs the same as raising blocking.
+
+**How it was held, then flipped.** From 2026-06 to 2026-11 blocking stayed at PL1 while detection ran at PL2, so PL2 rules logged without blocking and exclusions could be tuned without breaking clients. The flip was gated on a **PL2 dry run** instead of a blind try:
+
+* It works because detection is already PL2: every request that *could* score at PL2 has a PL2 rule firing on it and is therefore in `modsec_audit.log` (requests that trip nothing aren't logged, and can't be blocked by the flip either). Re-scoring each logged request as if blocking were 2 (PL1 + PL2 rules, CRITICAL 5 / ERROR 4 / WARNING 3 / NOTICE 2) shows exactly what the flip would have blocked. An exclusion whose scope is too narrow shows up there (its rule still fired); a correct one doesn't.
+* Run over the 60-day archive (`/srv/logs/modsec-archive/`, kept by [`scripts/root_scripts/modsec-archive.sh`](../scripts/root_scripts/modsec-archive.sh)), restricted to the vault host and Vaultwarden paths: **27 requests would have been newly blocked, none would have reached CrowdSec's ban score of 10**. 25 were the Accept-Charset scanner (920451, blocking those is the point). 2 were real logins: `POST /identity/connect/token`, `grant_type=refresh_token`, 942120 on the `==` padding of an opaque refresh token and 942450 on `0xAf8` inside a JWT one. Both excluded first, value-gated (`100069`).
+* Then flipped, and checked live: an Accept-Charset request to `/alive` gets 403 (PL2 now scores), a token-shaped `refresh_token` reaches Vaultwarden (400, invalid token), and one with a quote in it gets 403 and posts the 🛑 "blocked a Bitwarden client" Discord alert (rule 100305) with `942120 in ARGS:refresh_token`.
+
+**Rolling back** is one line: `tx.blocking_paranoia_level=1` in `paranoia.conf`, then `podman-compose restart bunkerweb`. A real client blocked from now on posts the 🛑 alert (rule 100305, with the rule + variable to exclude); a blocked request without a Bitwarden header (admin panel) posts as an unnamed modsec event. Either way it pings.
+
+### Known exclusions list
+
+This section will grow as false positives are identified and exclusions land. Each entry should explain **what triggered it**, **what client behaviour the rule mistook for an attack**, and **the rule ID + phase**.
+
+Every rule below is **actively excluded** today. Sorted by rule ID. All of them live in `exclusions-before-crs.conf` unless noted.
+
+| Rule ID | Phase | Trigger | Reason kept |
+|---------|-------|---------|-------------|
+| 911100 | 1 (request) | Vaultwarden API uses `PUT` / `PATCH` / `DELETE` for vault edits and item deletes; CRS default `tx.allowed_methods` is `GET HEAD POST OPTIONS`. | Preemptive: BW's `ALLOWED_METHODS` plugin is today's upstream method gate (set in compose, returns 405 if violated). This ModSec-layer exclusion ensures that once the engine flips from `DetectionOnly` to `On`, rule 911100 doesn't re-introduce a 403 block on PUT/PATCH/DELETE. |
+| 920230 | 2 (request args) | **Two separate scopes, two root causes.** On `POST /admin/config`: the log format string at `ARGS:json.log_timestamp_format` (default `%Y-%m-%d %H:%M:%S.%3f%z`) has strftime tokens that match CRS's `%[0-9a-fA-F]{2}` multi-encoding heuristic. On `/icons/change-password-uri?uri=<url>`: a saved login URL that already contains a percent escape arrives double-encoded (`%253A`). | Both kept as separate exclusion IDs (100056 / 100058) so each rationale is independently documented and revertible. Checked by the 2026-11-20 PL2 dry run: no 920230 hit on either path would have blocked, so both scopes hold. The icon-path one is target-scoped (`ARGS:uri`) rather than a whole-rule removal, so 920230 stays armed on every other argument. |
+| 930130 (+930140) | 1 (request URI) | `@pmFromFile restricted-files.data` is an unanchored substring match against `REQUEST_FILENAME` with no path-boundary awareness, and Vaultwarden's only icon route puts a saved login's **domain** straight into the URL path (`/icons/<host>/icon.png`). Real TLDs collide with the dot-directory entries (`.tools/`, `.wine/`, `.aws/`, `.azure/`, `.java/`), and the entries with no trailing slash collide *mid-label*, which is worse: `api.envoy.com` hits `.env`, `www.cvs.com` hits `.cvs`. | Verified 2026-07-22: a `.tools` icon lookup from a legitimate client returned **403**. PL1 + CRITICAL is +5 on its own and the threshold is 5, so this rule blocks single-handedly with nothing else contributing. Scoped to a fully-anchored icon-route regex whose first label can't start with a dot, so `/icons/.git/icon.png` and `/icons/.env/icon.png` still score; `/` and `%` are outside the character class, so traversal and double-encoded probes don't get the exclusion either. 930100 / 930110 (path traversal) untouched. 930140 is folded in because it's the same rule shape on the same variable against a newer, still-growing data file (`.crush` matches `www.crush.com`). |
+| 931100 / 931130 | 2 (request args) | `/icons/change-password-uri?uri=<url>` takes a URL as a lookup **key**. 931130 (off-domain reference) and 931100 (RFI URL pattern) both fire because there's a URL in a param. | No remote inclusion happens: the endpoint has no route in Vaultwarden at all (it 404s), and `DISABLE_ICON_DOWNLOAD=true` kills the server-side fetcher regardless. Other 931xxx rules still apply on other paths. |
+| 932200 | 2 (request body) | Same argon2id admin_token as 932240; the rule's whitespace-class operator runs over the `$argon2id$...` hash content. Confirmed in the audit log matching `ARGS:json.admin_token`. | Scoped to `/admin/config`, same as 932240. |
+| 932240 | 2 (request body) | Argon2id-hashed admin_token (`$argon2id$v=19$m=...$<base64>$<base64>`) trips the rule's digit/quote/digit pattern on `POST /admin/config`. | Verified from `modsec_audit.log` (4 hits / 4 days). Scoped narrowly to `/admin/config`; other 932xxx RCE rules still apply on the same endpoint. |
+| 942120 | 2 (request body) | Base64 padding `==` in encrypted cipher fields (`ARGS:json.login.password`, `json.login.username`, `json.login.fido2Credentials.*.counter`, etc.) on `POST/PUT /api/ciphers[/<uuid>]` is matched as a SQL operator. | Verified from `modsec_audit.log` (7 hits / 4 days). Without this, every cipher add/edit emits an `SQL Injection Attack: SQL Operator Detected` warning. Scoped to `/api/ciphers`, `/api/folders`, `/api/accounts/password` (the master-password change POSTs the same `==`-padded re-encrypted key blob), `/api/sends`, `/api/organizations` (`100050`). Second, separate scope since 2026-11-20 (`100069`, with 942450 below): `ARGS:refresh_token` on `POST /identity/connect/token`, an opaque refresh token ending in `==` padding. Value-gated: only when there's exactly one `refresh_token` and it's token-shaped (base64 / base64url chars, up to 3 JWT segments, at most `==` at the end); a quote, space or anything else and the rule scores as usual. |
+| 942450 | 2 (request body) | "SQL hex encoding": `0xAf8`, five random characters inside a 668-char JWT refresh token (desktop app), read as a hex literal. Found by the 2026-11-20 PL2 dry run. | Same value-gated `100069` as the refresh-token scope of 942120 above, same field, same path. CRS 4.29 tags it PL2 (an old comment in the exclusions file said PL3, corrected). |
+| 942210 | 2 (request body) | "Chained SQL injection": `0And8-`, random base64url characters inside a 668-char JWT refresh token (web vault) that happen to spell `And`. Live block on 2026-11-24, caught by the 🛑 rule-100305 alert. | Same value-gated `100069` as 942120 / 942450 above, same field, same path. The token fit the gate; only the rule list grew. |
+| 942131 | 2 (request args) | The `/admin` login form submits `ARGS:token=<plaintext>`; complex passwords containing `$`, `%`, `^` etc. trip the SQL operator detector. | The token is only compared against the argon2id hash in `ADMIN_TOKEN`, never used in a SQL query, so the rule is structurally an FP here. Scoped to the bare `/admin` endpoint (`^/admin/?$`); other 942xxx rules still apply. |
+| 942200 | 2 (request body) | Login / token / credential payloads on `/identity/connect/*`, `/identity/accounts/*` and `/api/accounts/*` trip the SQL-injection detector. Observed firing 2026-05-17 during a master-password-change + re-login wave. | Path regex is deliberately `^/(identity/connect\|identity/accounts\|api/accounts)(/\|\?\|$)`. An earlier draft used `(identity\|api\|connect)(/\|$)`, which both covered a non-existent `/connect/*` and was far too broad. The `(/\|\?\|$)` trailing match (rather than a bare `/`) is load-bearing: `DELETE /api/accounts` is a real route on the bare path carrying the same `masterPasswordHash` body as the covered `POST /api/accounts/delete`, and `\?` is needed because `REQUEST_URI` includes the query string. Removal is deliberately wholesale rather than target-scoped, because the audit-log review recorded the rule ID but not which of 942200's eight targets matched. |
+| 942340 | 2 (request body) | "SQL authentication bypass 3/3" on a long encrypted field: `ARGS:json.sshKey.privateKey` (628-char encrypted string) when saving a new SSH key item from the desktop app, `POST /api/ciphers`. The rule's `t:urlDecodeUni` turns the base64 `+` into spaces, so random chars read as `or <word>...`. Live block on 2026-11-25. | Whole-rule removal (`100070`) on the same encrypted-blob API paths as 932380 / 932125 (`/api/ciphers`, `/folders`, `/accounts`, `/sends`, `/organizations`): any long encrypted field can get unlucky, so there's no fixed field to target. Those endpoints only take encrypted JSON from logged-in clients; every other 942xxx rule stays armed there. |
+| 942430 | 2 (request body) | Special-char-heavy payloads exceed the rule's 12-character threshold: the JWT `access_token` query arg on `/notifications/hub` (Bitwarden WebSocket live-sync), the OAuth-style `/identity/connect/token` login + refresh, and the whole-URL param on `/icons/change-password-uri`. | Verified from `modsec_audit.log` (10 hits / 4 days). Fires on every client connect/refresh. The PL3/PL4 siblings 942431 / 942432 are pre-staged commented in the same file with the same three-path scope. |
+| 953101 | 4 (response body) | Vaultwarden's English `/locales/<lang>/messages.json` legitimately contains the literal phrase "file size is" in i18n error messages, which 953101 looks for as a PHP error-string signature. | Verified from `modsec_audit.log` (4 hits / 4 days). Vaultwarden is Rust, not PHP, so the rule is structurally an FP for this app. Scoped to `/locales/`. Lives in **`exclusions-after-crs.conf`**. |
+
+Both exclusion files also carry a set of **commented pre-stage stubs** for false positives that are either community-reported but unobserved here, or that only start scoring at PL3/PL4. Uncomment when the matching rule ID actually shows up in `modsec_audit.log`, never preemptively.
+
+### When the audit log is too noisy
+
+If too many rules fire to triage one at a time, the right move is **not** to mass-disable rules, drop the detection paranoia level temporarily (`tx.detection_paranoia_level` from PL2 to PL1 in `paranoia.conf`), get blocking running clean at PL1 first, then raise detection back to PL2 and work through the next batch. Permanent disables go in the exclusion files with a comment explaining why.
+
+---
+
+## 🔐 Security Headers
+
+The BunkerWeb proxy implements comprehensive HTTP security headers, achieving an **A+ rating** on [securityheaders.com](https://securityheaders.com).
+
+### **Why two custom config files instead of just env vars in the compose**
+
+BunkerWeb ships its own headers plugin configurable via env vars (`CUSTOM_HEADER`, `STRICT_TRANSPORT_SECURITY`, `CONTENT_SECURITY_POLICY`, etc.). It would be tempting to just set those in the compose `environment:` block and call it done. We **deliberately don't**, for three reasons:
+
+1. **Plugin-layer drift between BunkerWeb versions.** The env-var → emitted-header pipeline is BW's own logic: which headers get set, how they merge with upstream values, what defaults apply when an env is absent, what priority a setting has when a path-specific rule conflicts with a global one. Those internals shift between BW releases, env names get renamed, defaults change, the order of precedence between BW's plugin and upstream-supplied headers gets reworked. For a stack chasing an A+ headers grade, **silently losing a header on a BW image bump because a plugin default flipped** is a real outage risk that's invisible until someone re-runs `securityheaders.com`.
+   - We use nginx's `more_set_headers` directive (from the `headers-more` module bundled with BW's nginx) instead. That's a stable nginx primitive, its behavior depends on nginx, not on BW's plugin layer. BW can rev across major versions and our header emission stays bit-identical.
+2. **Vaultwarden owns CSP and X-Frame-Options per-endpoint.** Vaultwarden sets a different `Content-Security-Policy` on `/2fa-connector.html` (the Duo iframe) than on the rest of the app, and emits its own `X-Frame-Options` accordingly. If BW's plugin overwrites those with a single global value from an env var, **Duo 2FA breaks**. The right fix is to capture Vaultwarden's per-endpoint values from the upstream response and re-emit them downstream, which is what the http-scope `map` does. This isn't easily expressible as a compose env var; it requires nginx config.
+3. **Two files because they operate at two different nginx scopes.** nginx requires `map` directives to live in the `http` block (top-level config), while the actual `more_set_headers` emission has to live in a `server` (or `location`) block. Splitting them isn't an aesthetic choice, it's the language structure:
+    - **`http/headers-upstream-passthrough.conf`** declares two http-scope variables: `$bw_csp_out` and `$bw_xfo_out`. Each is a `map` that captures the upstream response's `Content-Security-Policy` / `X-Frame-Options` if Vaultwarden set one, falling back to a safe default otherwise.
+    - **`server-http/headers-passthrough-apply.conf`** is the server-scope file that actually calls `more_set_headers ...` for every header in the table below. It references `$bw_csp_out` / `$bw_xfo_out` for the two pass-through headers, and hardcodes literal values for the rest (HSTS, Referrer-Policy, Permissions-Policy, etc.).
+
+### **What `REMOVE_HEADERS` env var stays for**
+
+The `REMOVE_HEADERS: Server Via X-Powered-By X-AspNet-Version X-AspNetMvc-Version` line in compose is **not** an inconsistency with the above. It's a different mechanism, **suppression**, not injection. Stripping a header is a one-shot operation with no nuance about when/how/which value, so the version-drift concern doesn't apply. BW's plugin handles suppression cleanly across versions; reinventing that in nginx config would be busywork without a payoff.
+
+### **The closed loop: smoke-test on every BW image bump**
+
+The two custom configs are only useful if we actually catch the moment they stop matching reality. Every time the BW image is bumped (manually, or via the `docker-update.sh` cycle that pulls latest tags), run:
+
+```bash
+curl -sI https://vault.example.com/
+```
+
+and diff the response headers against the table below. Any unexpected drop, addition, or value change → investigate before considering the upgrade clean. This is the only thing standing between "we own header emission" and "we own header emission **on paper**."
+
+### **Implemented Headers**
+
+| Header | Value | Source | Purpose |
+|--------|-------|--------|---------|
+| **`Strict-Transport-Security`** | `max-age=31536000; includeSubDomains; preload` (HTTPS responses only) | BW custom config | Enforces HTTPS for 1 year, including all subdomains. Domain is [HSTS preloaded](https://hstspreload.org/) in browsers. Sent only over HTTPS via the `$bw_hsts` map on `$scheme` (browsers ignore it over HTTP, and hstspreload.org warns about it on the port-80 redirect). |
+| **`Content-Security-Policy`** | Passes through Vaultwarden's per-endpoint CSP via the http-scope `$bw_csp_out` map | Vaultwarden upstream → BW passthrough | Vaultwarden sets a comprehensive CSP that varies per endpoint (e.g., the Duo iframe on `/2fa-connector.html` needs different rules). The map captures the upstream value and re-emits it. |
+| **`X-Frame-Options`** | Passes through Vaultwarden's value via `$bw_xfo_out` map | Vaultwarden upstream → BW passthrough | Same passthrough mechanism as CSP. |
+| **`X-Content-Type-Options`** | `nosniff` | BW custom config | Prevents MIME type sniffing. |
+| **`Referrer-Policy`** | `same-origin` | BW custom config | Limits referrer info to same-origin requests. |
+| **`Permissions-Policy`** | `accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), display-capture=(), document-domain=(), encrypted-media=(), execution-while-not-rendered=(), execution-while-out-of-viewport=(), fullscreen=(), geolocation=(), gyroscope=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()` | BW custom config | Disables 24 browser features unnecessary for a password manager. Notable: blocks FLoC tracking, sensor APIs, media capture, geolocation. Clipboard and WebAuthn remain enabled. |
+| **`Cross-Origin-Opener-Policy`** | `same-origin` | BW custom config | Isolates the browsing context. Protects against Spectre-like attacks and cross-origin information leaks. |
+
+Per-path overrides for `/robots.txt`, `/.well-known/security.txt`, and `/security.txt` (the latter redirects to the canonical path) are applied in `bunkerweb/custom-configs/server-http/security-txt-lang.conf`, which re-emits strict values inside `location` blocks. This hand-written config is deliberate, not a pending migration: BunkerWeb 1.6 ships `robotstxt` and `securitytxt` plugins that could generate both files from env vars (and `securitytxt` would auto-fill the RFC 9116 `Expires` field), but a plugin owns the entire response for its path, so the per-path security headers re-applied in those `location` blocks would be lost. Keeping per-path header control is why the manual config stays.
+
+### **Removed Headers**
+
+| Header | Removed by | Purpose |
+|--------|------------|---------|
+| **`Server`** | `REMOVE_HEADERS` env var | Removes server identification to prevent fingerprinting. |
+| **`Via`** | `REMOVE_HEADERS` env var | Removes proxy hop information. |
+| **`X-Powered-By`** / **`X-AspNet-Version`** / **`X-AspNetMvc-Version`** | `REMOVE_HEADERS` env var | Removes framework identification headers (defense-in-depth even if Vaultwarden never emits them). |
+
+### **Why These Matter for Vaultwarden**
+
+Password managers are high-value targets. These headers provide defense-in-depth:
+
+- **HSTS + Preload**: Ensures connections are always encrypted, even before the first request
+- **CSP + X-Frame-Options**: Prevents UI redressing attacks that could trick users into revealing passwords
+- **Permissions-Policy**: Blocks unnecessary browser APIs that could be exploited (camera, microphone, sensors)
+- **COOP + Referrer-Policy**: Prevents cross-origin data leaks, including sensitive vault URLs
+- **Server/Via removal**: Reduces information disclosure for potential attackers

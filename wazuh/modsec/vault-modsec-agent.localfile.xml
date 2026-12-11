@@ -51,7 +51,7 @@
 
   Rotation of this file is handled by /etc/logrotate.d/modsec-events
   (host-side config, not in the repo; canonical text in
-  vaultwarden/README.md § Log Rotation). copytruncate so both the
+  vaultwarden/docs/logging.md § Log Rotation). copytruncate so both the
   sidecar's append handle and the agent's read handle stay valid.
 -->
 
