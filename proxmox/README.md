@@ -12,10 +12,21 @@ Clean shutdown of the VMs (guest agent, shutdown hooks) is in the top-level [REA
 | --- | --- |
 | **Machine** | Lenovo ThinkStation P500 |
 | **CPU** | 1× Intel Xeon E5-2699 v3, 18 cores / 36 threads (2.3 GHz base, 3.6 GHz turbo), SMT on |
-| **RAM** | 48 GB DDR4-2133 ECC registered (SK Hynix): 2× 16 GB + 2× 8 GB in DIMM_1-4, DIMM_5-8 free |
-| **Boot / VM storage** | 2× Crucial T500 1 TB NVMe (`CT1000T500SSD8`), ZFS mirror `rpool` |
+| **RAM** | 64 GB DDR4-2133 ECC registered (SK Hynix), running at 2133 MT/s: 2× 16 GB + 4× 8 GB, 16 GB on each of the 4 channels (DIMM_1-4, DIMM_6, DIMM_7; DIMM_5 and DIMM_8 free) |
+| **Boot / VM storage** | 2× Crucial T500 1 TB NVMe (`CT1000T500SSD8`), ZFS mirror `rpool`. The P500 has no M.2 slot, so each SSD sits on its own Sabrent `EC-PCIE` adapter card (M.2 to PCIe, with heatsink), in Slot 1 and Slot 2; both run at PCIe 3.0 x4 (the drives can do 4.0, the slots stop at 3.0) |
 | **Bulk storage** | 2× Seagate IronWolf 4 TB SATA HDD (`ST4000VN006`), passed through to the TrueNAS VM |
-| **GPU** | NVIDIA NVS 510 (display output only) |
+| **Network** | 2.5 GbE: ULANSeN PCIe card with an Intel I225-V (rev 03) in Slot 6, running at PCIe 2.0 x1 (enough for 2.5 Gb/s). It carries `vmbr0`, the VLAN-aware bridge for the host and every VM. The onboard Intel I218-LM (1 GbE) sits on `vmbr1`, unused and unplugged |
+| **GPU** | NVIDIA NVS 510 (display output only), in Slot 4 |
+
+**ECC memory.** The kernel's EDAC driver (`sb_edac`) counts corrected and uncorrected errors per stick, so a weak stick shows up long before it crashes anything:
+
+```bash
+for dimm in /sys/devices/system/edac/mc/mc*/dimm*; do
+    echo "$(cat "$dimm/dimm_label"): $(cat "$dimm/size") MB, corrected $(cat "$dimm/dimm_ce_count"), uncorrected $(cat "$dimm/dimm_ue_count")"
+done
+```
+
+The labels map to the slots in order: `Ha#0_Chan#0` and `Ha#0_Chan#1` are channels A and B, `Ha#1_Chan#0` and `Ha#1_Chan#1` are C and D, and `DIMM#0` / `DIMM#1` are the channel's first (white) and second (black) slot, the same as the `Bank Locator` in `dmidecode -t memory` (`CPU1_B1` = `Ha#0_Chan#1_DIMM#1` = DIMM_7). For a full test, memtest86+ is in the boot menu: `proxmox-boot-tool` puts it on both boot partitions when the `memtest86+` package is installed. Checked at the 64 GB upgrade (2026-12-11): one full pass with 0 errors, all counters at 0, and no ECC error in the kernel log as far back as the journal goes (May 2026).
 
 ---
 
@@ -138,7 +149,7 @@ The order only matters when the whole host boots or shuts down.
 
 ## CPU affinity (SMT side channels)
 
-SMT stays on, and the CPU leaks data between the two threads of one core (L1TF, MDS, MMIO Stale Data). So the internet-facing VM (Vaultwarden) gets one physical core to itself, and every other VM is pinned to the rest. Why, the CPU layout, the `qm set` commands and the rule for new VMs: [`cpu-affinity.md`](cpu-affinity.md).
+SMT stays on, and the CPU leaks data between the two threads of one core (L1TF, MDS, MMIO Stale Data). So the internet-facing VM (Vaultwarden) gets one physical core to itself, and every other VM is pinned to the rest. Why (with the CVEs and the kernel's notes on each), the CPU layout, the `qm set` commands and the rule for new VMs: [`cpu-affinity.md`](cpu-affinity.md).
 
 ---
 
