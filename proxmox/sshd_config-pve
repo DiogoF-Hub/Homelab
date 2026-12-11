@@ -19,9 +19,16 @@ Port 2222
 #HostKey /etc/ssh/ssh_host_rsa_key
 #HostKey /etc/ssh/ssh_host_ecdsa_key
 #HostKey /etc/ssh/ssh_host_ed25519_key
+# Host key: ECDSA P-384 only (2026-12-10; the NSA advisory flags Ed25519
+# and P-256). The other key files stay in /etc/ssh but are never offered.
+HostKey /etc/ssh/ssh_host_ecdsa384_key
+HostKeyAlgorithms ecdsa-sha2-nistp384
 
 # Ciphers and keying
 #RekeyLimit default none
+# Post-quantum key exchange only (2026-12-10): ML-KEM for Termius, sntrup761
+# for TrueNAS (its OpenSSH 9.2 only knows the @openssh.com name).
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
 
 # Logging
 #SyslogFacility AUTH
@@ -36,6 +43,9 @@ PermitRootLogin prohibit-password
 #MaxSessions 10
 
 PubkeyAuthentication yes
+# Login keys: ECDSA P-521 only (2026-12-10). Single node, no cluster: Proxmox's
+# own root@pve-home RSA key in authorized_keys isn't used and stays refused.
+PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521
 
 # Expect .ssh/authorized_keys2 to be disregarded by default in future.
 AuthorizedKeysFile	.ssh/authorized_keys .ssh/authorized_keys2

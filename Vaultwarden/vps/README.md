@@ -192,7 +192,7 @@ termination.
 
 Hardened on first boot, before anything else is reachable. Standard
 public-VPS posture: SSH on a non-default port, key-based authentication
-only (ED25519 keys, like everywhere in this setup), root login disabled,
+only (ECDSA P-521 login keys since 2026-12-10, see the root README's *SSH on every host*), root login disabled,
 only the operational user permitted, short failure window. Everything lives in `/etc/ssh/sshd_config` itself: the
 `Include /etc/ssh/sshd_config.d/*.conf` line stays commented and
 `sshd_config.d/` is empty, one file to read. The file exactly as deployed: [`sshd_config-vps`](sshd_config-vps). `auto-update.sh` keeps the
@@ -214,8 +214,9 @@ scan since 2026-11-29):
   password / account expiry too, so before flipping it check
   `sudo chage -l <user>` shows "never" (or a future date) for `admin`
   and `fetcher`, or the next login gets refused or forced into a
-  password change (fatal for the unattended `fetcher`). Also why
-  `fetcher` has a password set, see [The `fetcher` user](#the-fetcher-user).
+  password change (fatal for the unattended `fetcher`). `fetcher`'s own
+  password is locked since 2026-12-10, which `UsePAM yes` allows, see
+  [The `fetcher` user](#the-fetcher-user).
 * `DisableForwarding yes`. Every kind of forwarding off (TCP, agent,
   X11, unix sockets) in one line; the VPS is an edge box, not a jump host.
 * `MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256`.
@@ -228,6 +229,7 @@ scan since 2026-11-29):
   chacha20-poly1305 / aes-gcm ciphers carry their own MAC, so the MAC
   list isn't negotiated at all and a bare `-o MACs=hmac-sha1` just
   connects, proving nothing.
+* Post-quantum (2026-12-10), three more lines, the same on every host: `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com`, `HostKey /etc/ssh/ssh_host_ecdsa384_key` + `HostKeyAlgorithms ecdsa-sha2-nistp384` (key made first with `ssh-keygen -t ecdsa -b 384`), `PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521`. TrueNAS got the new host key by hand in its `known_hosts`; details in the root README, *SSH on every host*.
 * `MaxStartups 10:30:60` (default `10:30:100`). Unauthenticated
   connections start getting dropped at 10, all of them at 60, so a
   connection flood can't pile up 100 half-open handshakes.
@@ -440,6 +442,35 @@ sudo wg show     # verify the peer is listed and a handshake occurred
 A successful handshake shows `latest handshake: <a few seconds ago>`
 and `transfer:` counters that increase over time.
 
+The tunnel also has a **pre-shared key** (since 2026-12-08). WireGuard's
+key exchange is X25519 only, which a future quantum computer could break
+on recorded traffic ("harvest now, decrypt later"). The PSK is a second,
+symmetric secret mixed into every handshake, so recorded tunnel traffic
+stays safe as long as the PSK stays secret. Same key on both ends:
+
+```bash
+# 1. Generate it, root-only
+sudo sh -c 'umask 077; wg genpsk > /etc/wireguard/preshared.key'
+
+# 2. Add it under the peer's PublicKey line, without printing it
+sudo sed -i "/^PublicKey = /a PresharedKey = $(sudo cat /etc/wireguard/preshared.key)" /etc/wireguard/wg0.conf
+sudo grep -c '^PresharedKey = ' /etc/wireguard/wg0.conf   # 1
+sudo chmod 600 /etc/wireguard/wg0.conf                    # sed -i keeps the old mode
+
+# 3. Apply live, no restart
+sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'
+
+# 4. Show it once to paste into OPNsense (peer table below), then delete the file
+sudo cat /etc/wireguard/preshared.key
+sudo rm /etc/wireguard/preshared.key
+```
+
+The tunnel keeps running on its current session for up to about 3
+minutes, so OPNsense has to get the key within that time (or the tunnel
+drops until it does). Check a few minutes later: `sudo wg show wg0`
+lists `preshared key: (hidden)` and a `latest handshake` under 2 minutes
+old.
+
 ### nginx (raw TCP stream proxy with PROXY protocol)
 
 ```bash
@@ -525,6 +556,7 @@ key**: it goes into the VPS's `/etc/wireguard/wg0.conf` as
 | Endpoint port | `51820` |
 | Allowed IPs | `10.10.10.1/32` |
 | Keepalive | `25` |
+| Pre-shared key | (the same key as the VPS's `PresharedKey`, see the WireGuard section above) |
 | Instances | `vps-tunnel` |
 
 On this side, Allowed IPs are the addresses the VPS may send *from*.
@@ -988,18 +1020,16 @@ shell). Used by TrueNAS to SCP the daily auto-update log home.
 # Create the account
 sudo useradd -m -s /bin/bash fetcher
 
-# Set a password. Required because of an interaction between
-# /etc/shadow and PAM: an account with no password set (`!` in shadow)
-# can be rejected by some PAM stacks even when sshd PasswordAuthentication
-# is `no`. The actual value of the password is irrelevant for SSH (we
-# never accept it on the wire); pick anything random, write it down
-# offline if you care. Same caveat applies on the Vault VM.
-sudo passwd fetcher
+# Lock its password (2026-12-10; it used to get a random one, from the
+# days of UsePAM no, when sshd itself refused locked accounts). With
+# UsePAM yes sshd leaves the lock check to PAM, which only looks at
+# expiry, so the key login works. Same on every host.
+sudo passwd -l fetcher
 
 # Set up the SSH dir + the public key TrueNAS will authenticate with.
-# Paste the PUBLIC half of the VPS fetch key from TrueNAS,
-# /root/.ssh/fetcher_automation_vps.pub (its own keypair, separate
-# from the Vault VM's fetcher_automation; see the line format below).
+# Paste the PUBLIC half of the VPS fetch key (ECDSA P-521, its own
+# keypair; private half on TrueNAS as /root/.ssh/fetcher_vps_ecdsa521,
+# VPS_SSH_KEY in truenas-script.env; see the line format below).
 sudo install -d -m 700 -o fetcher -g fetcher /home/fetcher/.ssh
 sudo nano /home/fetcher/.ssh/authorized_keys
 sudo chmod 600 /home/fetcher/.ssh/authorized_keys
@@ -1010,7 +1040,7 @@ The `authorized_keys` line, with the `restrict` option in front (no
 port / agent / X11 forwarding, no PTY, no `~/.ssh/rc` for this key):
 
 ```
-restrict ssh-ed25519 AAAA... <comment>
+restrict ecdsa-sha2-nistp521 AAAA... <comment>
 ```
 
 **No `from=` here, on purpose** (the Vault VM's line has

@@ -61,7 +61,7 @@ Log into the dashboard. The agents still show **active** on the old version; tha
 
 ## 2. Each agent
 
-The script does this remotely for every agent. By hand, on each one: the Vault VM, dmz-gw (`dmzgw-home`), the LAN Pi-hole VM (`pihole-home`), `nids-home`, the Proxmox host (`pve-home`) and the edge VPS (`vault-deb13-fsn1`):
+The script does this remotely for every agent. By hand, on each one: the Vault VM, dmz-gw (`dmzgw-home`), the LAN Pi-hole VM (`pihole-home`), `nids-home`, the Proxmox host (`pve-home`), the UniFi controller (`unifi-home`) and the edge VPS (`vault-deb13-fsn1`):
 
 ```bash
 sudo apt-get update

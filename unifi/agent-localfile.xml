@@ -1,0 +1,27 @@
+<!--
+  UniFi controller (unifi-home): appended at the very end of
+  /var/ossec/etc/ossec.conf, then `sudo systemctl restart wazuh-agent`.
+
+  1. fail2ban's own log (sshd jail on 2222): the manager decodes it with
+     manager-fail2ban-decoder.xml, rule 100401 posts bans to #fail2ban.
+  2. The nightly maintenance status line written by main.sh (same as
+     host-maint.localfile.xml on the other hosts). Create the file empty
+     before the first run, so the agent reads it from the start:
+         sudo touch /var/log/maint-status.jsonl
+
+  Check:
+      sudo grep -E "fail2ban.log|maint-status" /var/ossec/logs/ossec.log | tail -4
+      # expect: Analyzing file: '/var/log/fail2ban.log'
+      #         Analyzing file: '/var/log/maint-status.jsonl'
+-->
+<ossec_config>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/fail2ban.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/maint-status.jsonl</location>
+  </localfile>
+</ossec_config>

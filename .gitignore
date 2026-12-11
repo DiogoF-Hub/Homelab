@@ -22,3 +22,7 @@ Minecraft-Server/logs/
 
 # Wazuh: real Discord webhook URLs stay on the manager, only the .example is committed
 discord-webhooks.json
+
+# Host secrets: only the .example templates get committed
+Vaultwarden/scripts/truenas_scripts/truenas-script.env
+unifi/backup.env

@@ -11,6 +11,7 @@
 #   03:30 wazuh-home   /root/wazuh/main.sh   first: if it reboots, the
 #                                            manager is back before the
 #                                            other hosts' events arrive
+#   04:00 unifi-home   /root/unifi/main.sh   nothing depends on it
 #   04:15 Pi-hole VM   /root/pihole/main.sh  done before the Vault VM
 #                                            needs its DNS + Squid
 #   04:30 dmz-gw       /root/dmzgw/main.sh   done before the Vault VM

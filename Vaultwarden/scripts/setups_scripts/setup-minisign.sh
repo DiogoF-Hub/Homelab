@@ -52,7 +52,9 @@ fi
 # === DOWNLOAD ===
 # Upstream artifact names (verified against the extracted archives on hand):
 #   Linux:   minisign-<ver>-linux.tar.gz         → minisign-linux/x86_64/minisign
-#   Windows: minisign-<ver>-win64.zip            → minisign-win64/minisign.exe
+#   Windows: minisign-<ver>-win64.zip            → minisign-win64/x86_64/minisign.exe
+# Both archives also hold an aarch64 build (and the Linux one macOS "._"
+# files), so the find calls below skip anything under aarch64/.
 LINUX_TARBALL="minisign-${VERSION}-linux.tar.gz"
 WINDOWS_ZIP="minisign-${VERSION}-win64.zip"
 LINUX_URL="${GITHUB_RELEASE_URL}/${VERSION}/${LINUX_TARBALL}"
@@ -81,15 +83,16 @@ echo "[OK] Downloaded Windows zip"
 # Using find to locate the binaries inside the extracted archives.
 # Upstream has shifted internal directory names in the past (e.g. 0.12
 # changed the win64 zip layout, breaking the prior hard-coded path).
-# find -type f -name minisign(.exe) -path '*linux*'/'*win*' is enough
-# to disambiguate between Linux and Windows builds.
+# Linux and Windows builds are extracted into separate temp subdirs, and
+# -not -path '*aarch64*' keeps the ARM build out (2.0.x ships both;
+# without it, find's order decided which one we got).
 echo "[->] Extracting binaries..."
 mkdir -p "$VERSION_DIR"
 
 # Linux
 mkdir -p "${TMP_DIR}/linux"
 tar -xzf "${TMP_DIR}/${LINUX_TARBALL}" -C "${TMP_DIR}/linux"
-LIN_BIN=$(find "${TMP_DIR}/linux" -type f -name minisign | head -1 || true)
+LIN_BIN=$(find "${TMP_DIR}/linux" -type f -name minisign -not -path '*aarch64*' | head -1 || true)
 [[ -z "$LIN_BIN" ]] && { echo "[ERROR] minisign binary not found in $LINUX_TARBALL"; rm -rf "$TMP_DIR"; exit 1; }
 cp "$LIN_BIN" "${VERSION_DIR}/minisign"
 chmod +x "${VERSION_DIR}/minisign"
@@ -101,7 +104,7 @@ if command -v unzip >/dev/null 2>&1; then
 else
     python3 -c "import zipfile; zipfile.ZipFile('${TMP_DIR}/${WINDOWS_ZIP}').extractall('${TMP_DIR}/win')"
 fi
-WIN_BIN=$(find "${TMP_DIR}/win" -type f -name minisign.exe | head -1 || true)
+WIN_BIN=$(find "${TMP_DIR}/win" -type f -name minisign.exe -not -path '*aarch64*' | head -1 || true)
 [[ -z "$WIN_BIN" ]] && { echo "[ERROR] minisign.exe not found in $WINDOWS_ZIP"; rm -rf "$TMP_DIR"; exit 1; }
 cp "$WIN_BIN" "${VERSION_DIR}/minisign.exe"
 

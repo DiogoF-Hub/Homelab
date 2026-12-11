@@ -13,7 +13,7 @@ historical context stays.
 ## 1. Sign backup bundles (not just encrypt), ✅ DONE
 
 Implemented in `backup.sh`: every encrypted `*.tar.gz.age` is signed with
-minisign (when `SIGN_BACKUPS=true`) and the `.minisig` ships inside the
+minisign (when `SIGN_BACKUPS=true`) and the `.minisig2` (SLH-DSA since 2026-12-10, `.minisig` before) ships inside the
 final bundle. The minisign private key lives at `${MINISIGN_KEY}` on the
 VM, the **public key is deliberately not bundled** (verifiers must use an
 externally-stored trusted copy, bundling it would let an attacker who
@@ -396,7 +396,7 @@ is already decrypted-and-verified upstream.
 **Where the scripts live**: keep canonical copies in this repo under a
 new `restore/` directory (version-controlled, reviewed via git). Bundle
 a copy of `decrypt.sh` / `decrypt.ps1` into every backup as a fallback
-for offline recovery, with `DECRYPT.txt` updated to say "prefer
+for offline recovery, with `RESTORE.md` updated to say "prefer
 downloading the latest version from <repo URL> over running the bundled
 copy if you have network access", same circular-trust mitigation as
 the binaries.
@@ -1482,105 +1482,157 @@ not pursued.
 
 ---
 
-## 12. Per-login notification via a Wazuh alert rule
+## 12. Vaultwarden logins and failed auth in Wazuh (+ Discord)
+
+> Updated 2026-12-02: widened from "per-login notification" to the whole
+> Vaultwarden log in Wazuh, with a community ruleset for the failure side.
+> Still an idea, nothing built yet; Diogo wants to look into it more first.
 
 ### What
 
-Get a notification on **every successful Vaultwarden login**, including
-logins from already-known devices, by writing a custom Wazuh alert
-rule that matches the successful-login log line and routes an alert
-out (Discord, per #7 Phase C).
+Get Vaultwarden's own log into Wazuh, so the important events reach
+Discord:
 
-The gap: `REQUIRE_DEVICE_EMAIL=true` is set in the compose, but it only
-emails on an **unrecognized** device. Once a device is verified, every
-later login from it is silent. Vaultwarden has no built-in setting for
-a passive "email me on every login" notification, so the visibility
-has to come from the log + SIEM layer.
+- **every successful login**, including from already-known devices
+  (who, from which IP);
+- the failure side: failed logins, a brute-force series, a wrong `/admin`
+  token, the login rate limit, a failed second factor.
+
+Two parts: a community ruleset for the failures (adapted, see below) and
+one custom rule for successful logins.
 
 ### Why
 
-For a password manager, a successful login is a security-relevant
-event even from a trusted device: it catches a stolen-but-still-paired
-laptop, a session on a device you forgot was logged in, or an attacker
-who has the master password and is using a device Vaultwarden already
-trusts (so `REQUIRE_DEVICE_EMAIL` never fires). Failed logins are
-already covered by CrowdSec's bruteforce + user-enum scenarios; this
-idea closes the gap on the *successful* side.
+For a password manager, a successful login is a security-relevant event
+even from a trusted device: it catches a stolen-but-still-paired laptop, a
+session on a device you forgot was logged in, or an attacker who has the
+master password and uses a device Vaultwarden already trusts.
+`REQUIRE_DEVICE_EMAIL=true` only emails on an **unrecognized** device, and
+Vaultwarden has no "email me on every login" setting, so the visibility has
+to come from the log + SIEM layer.
 
-Wazuh is the right tool: the agent is already enrolled on
-`vaultwarden-home`, and alert rules + Discord Active Response are the
-mechanism `ideas.md` #7 Phase C describes. This idea is a concrete,
-narrow slice of that broader rollout.
+Failed logins are already **blocked** by CrowdSec (bruteforce + user-enum
+scenarios), but CrowdSec doesn't feed Wazuh or Discord (see the README's
+Discord table, #crowdsec is "planned"), so today nobody **sees** them. A
+failed second factor matters most: it means someone had the right
+password.
 
-### How
+The Wazuh agent is already enrolled on `vaultwarden-home`, and
+`custom-discord.py` already routes per-channel, so this is mostly rules +
+one localfile.
 
-**The obstacle: `LOG_LEVEL`.** The Vaultwarden compose currently sets
-`LOG_LEVEL: "error"`, which drops info-level events (a successful
-login is info-level) before they ever reach
-`/srv/vw-logs/vaultwarden.log`. With the line never written, there is
-nothing for Wazuh to match.
+### The community ruleset (failure side)
 
-**The fix: `LOG_LEVEL: "info"`.** Log levels are hierarchical, info
-includes warn and error. So raising the level to info:
+**[DyMeX/wazuh-rules-selfhosted, `vaultwarden/`](https://github.com/DyMeX/wazuh-rules-selfhosted/tree/main/vaultwarden)**
+by DyMeX (MIT license, last commit 2026-11-23, tested on Wazuh 4.14.8).
+Credit and a link to the upstream file go in each copied file and in the
+README, like the UniFi ruleset by ph0tacular (`wazuh-home/unifi/`).
 
-- keeps every failed-auth and error line CrowdSec needs for its
-  bruteforce / user-enum scenarios (those are warn/error level and
-  were already getting through);
-- adds the info-level successful-login lines this idea needs;
-- does not confuse CrowdSec: its parsers only match the specific
-  failure patterns and simply ignore the extra info lines.
+| Their rule | Level | Triggers on |
+|---|---|---|
+| 100150 | 0 | any Vaultwarden line (parent) |
+| 100151 | 5 | failed login ("Username or password is incorrect"), account + IP |
+| 100152 | 10 | 5 x 100151 from the same IP in 600 s |
+| 100153 | 10 | "Invalid admin token" (wrong `/admin` token) |
+| 100154 | 8 | `vaultwarden::ratelimit` (login rate limit hit) |
+| 100155 | 8 | failed second factor (TOTP, two-factor, recovery code, 2FA) |
 
-Steps:
+All of these match **error-level** lines, so they work with today's
+`LOG_LEVEL: "error"`; only the successful-login rule needs `info`.
 
-1. Change `LOG_LEVEL` from `"error"` to `"info"` in the vaultwarden
-   service env block, in all three compose flavors (kept in lockstep
-   like every other shared setting). Restart the vaultwarden container.
-2. Perform a test login, then inspect `/srv/vw-logs/vaultwarden.log`
-   to capture the **exact** format of the successful-login line. The
-   rule cannot be written accurately until this real line is in hand.
-3. Confirm the Wazuh agent on the Vault VM has a `<localfile>` source
-   for `/srv/vw-logs/vaultwarden.log`. This is part of #7 Phase B and
-   is listed there as still pending; it is a hard prerequisite, with
-   no localfile source the log never reaches the manager and the rule
-   has nothing to match.
-4. Write a custom manager rule (`local_rules.xml`) matching the
-   confirmed success pattern, assign a sensible level, and tag it into
-   the rule group that routes to the Discord Active Response script
-   (#7 Phase C).
-5. Verify end-to-end: a login produces a Wazuh alert and a Discord
-   notification.
+**What has to be adapted for this setup:**
 
-### Optional refinements
+1. **Rule IDs clash:** their 100150-100153 are already used on wazuh-home
+   by the UniFi rules (100150-100153, ph0tacular). Renumber to a free
+   range, e.g. **100900-100905** (plus 100906 for the successful login),
+   and add the range to the rule-ID map in `wazuh-home/README.md`.
+2. **Log source:** they read Docker's json-file container logs
+   (`/var/lib/docker/containers/*/*-json.log`), and their decoder is a
+   child of Wazuh's built-in `json` decoder. Here Vaultwarden runs under
+   rootless Podman and writes its own **plain-text** file,
+   `/srv/vw-logs/vaultwarden.log` on the Vault VM (`LOG_FILE`,
+   `EXTENDED_LOGGING: "true"`), with `LOG_TIMESTAMP_FORMAT:
+   "%Y-%m-%d %H:%M:%S.%3f%z"` (the timezone offset the CrowdSec parser
+   expects). So the decoder is rewritten for lines like
+   `[2026-12-02 22:15:01.123+0100][vaultwarden::api::identity][ERROR] ...`;
+   the rules can mostly stay.
+3. **Agent side:** a `<localfile>` for `/srv/vw-logs/vaultwarden.log` on the
+   Vault VM's agent (a repo snippet like the others), instead of their
+   Docker path and `agent.conf` group. Their file-integrity (syscheck) part
+   is left out.
 
-- **Enrich the alert** with the source IP, username, and device that
-  Vaultwarden's success line carries, via a small custom Wazuh
-  decoder, so the Discord message says "who, from where, on what"
-  rather than just "a login happened".
-- **Noise control** if per-login alerts get too chatty for a
-  multi-user vault: scope the rule to fire only on a login from a new
-  source /24, or only for specific accounts. For 5-6 users a plain
-  per-login alert is probably fine as-is.
+### The log level (needed for successful logins)
+
+Vaultwarden's levels, most to least detail: `trace`, `debug`, `info`,
+`warn`, `error`, `off`. There's no "all"; `trace` and `debug` are for
+troubleshooting (huge volume, internal detail that doesn't belong in a
+password manager's log file), so not those.
+
+**`info` is the right level.** Each level includes everything below it, so
+`info` keeps every error line CrowdSec needs and adds the warn lines and
+the info lines, including the successful login ("User ... logged in
+successfully. IP: ...").
+
+**CrowdSec is not affected:** its parser (`crowdsec/parsers/vaultwarden-logs.yaml`,
+based on Dominic-Wagner's) only matches four exact error patterns (failed
+login, invalid admin token, invalid TOTP, invalid email 2FA token). Every
+other line simply doesn't match and is skipped; the only visible change is
+more "unparsed" lines in CrowdSec's metrics.
+
+**Volume:** at `info`, Vaultwarden is expected to also log every web
+request (method, path, status), including the apps' regular syncs (to
+confirm in step 2). Fine for the file and for
+CrowdSec with a few users; for Wazuh, skip those request lines on the agent
+with an `<ignore>` line in the localfile (the same option used for
+Suricata's stats lines on nids-home), so only the interesting lines are
+shipped.
+
+### Discord (proposal, to decide)
+
+New channel **#vaultwarden** (webhook key `vaultwarden`), same pattern as
+#unifi:
+
+| Event | Proposal |
+|---|---|
+| Successful login | post, no @ (or an @ only for an IP outside the usual ones) |
+| Single failed login | dashboard only (bots try constantly; CrowdSec bans them) |
+| 5 failed logins from one IP in 10 min | post, no @ |
+| Wrong `/admin` token | post + @ (nobody but the admin should ever be there) |
+| Login rate limit hit | post, no @ |
+| Failed second factor | post + @ (someone had the right password) |
+
+### How (steps)
+
+1. `LOG_LEVEL: "info"` in the vaultwarden service of all three compose
+   flavors (kept in lockstep), restart the container.
+2. A test login (and a wrong password) to capture the **real** lines:
+   successful login, failed login, request lines. The decoder and the
+   `<ignore>` pattern can't be final before that.
+3. Check CrowdSec still works: `cscli metrics` (vaultwarden-logs parser
+   still parsing the failures) and a failed-login test showing up as the
+   scenario's events.
+4. Check `/srv/vw-logs/vaultwarden.log` size after a day or two (logrotate:
+   daily, 3 kept, copytruncate).
+5. Wazuh: copy DyMeX's files with credit, renumber to 100900+, rewrite the
+   decoder for the plain-text format, add the successful-login rule,
+   `wazuh-logtest` with real lines.
+6. Vault VM agent: the localfile (+ `<ignore>` for request lines), restart
+   the agent.
+7. `custom-discord.py`: a `VAULTWARDEN_ALERTS` map + `format_vaultwarden`,
+   the `<integration>` block, the `vaultwarden` webhook key; test end to
+   end.
 
 ### What this does NOT fix
 
-- **`LOG_LEVEL: "info"` raises log volume substantially.** Every
-  successful login plus other info chatter now lands in
-  `vaultwarden.log`. Watch the effect on: the log file size (the
-  `/etc/logrotate.d/vaultwarden` config is daily / keep 3 /
-  copytruncate, should cope), CrowdSec's parse volume (negligible),
-  and the Wazuh agent's shipping volume to the manager (more events,
-  more indexer growth). Re-check disk + indexer after the flip.
 - **The on-VM log is not tamper-proof.** An attacker with root on the
-  Vault VM can suppress the success line before the agent ships it;
-  what the manager received is the source of truth, not the on-disk
-  file (same caveat as #7). This alerts on logins under normal
-  conditions, it is not an integrity guarantee.
-- **Successful logins only.** Failed-login alerting stays CrowdSec's
-  job via the existing scenarios; this idea does not touch that path.
-- **Cannot be fully spec'd until step 2 is done.** The exact rule
-  regex depends on the real log-line format, which only appears once
-  `LOG_LEVEL: "info"` is live and a test login has been captured.
-
+  Vault VM can suppress lines before the agent ships them; what the manager
+  received is the source of truth, not the on-disk file (same caveat as
+  #7).
+- **The source IP is only as real as the proxy chain.** BunkerWeb passes
+  the real client IP (`CLIENT_IP_HEADER`) today; if that breaks, every event
+  shows the proxy's address.
+- **It alerts, it doesn't block.** Blocking stays CrowdSec's job; this only
+  adds visibility (and Discord).
 
 ---
 

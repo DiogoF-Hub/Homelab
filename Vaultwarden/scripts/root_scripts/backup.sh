@@ -53,14 +53,15 @@ stop_containers
 ARCHIVE_NAME="vw-data-backup-${TODAY_DATE}.tar.gz"
 ARCHIVE_PATH="${BACKUP_DIR}/${ARCHIVE_NAME}"
 ENCRYPTED_ARCHIVE="${ARCHIVE_PATH}.age"
-SIGNATURE_FILE="${ENCRYPTED_ARCHIVE}.minisig"
+# .minisig2 = minisign 2.x SLH-DSA signature (post-quantum, since
+# 2026-12-10); older bundles carry an Ed25519 .minisig instead
+SIGNATURE_FILE="${ENCRYPTED_ARCHIVE}.minisig2"
 MANIFEST="${BACKUP_DIR}/manifest-${TODAY_DATE}.txt"
 
 BUNDLE_AGE_BINARY="${BACKUP_DIR}/age"
 BUNDLE_AGE_BINARY_WIN="${BACKUP_DIR}/age.exe"
 BUNDLE_MINISIGN_BINARY="${BACKUP_DIR}/minisign"
 BUNDLE_MINISIGN_BINARY_WIN="${BACKUP_DIR}/minisign.exe"
-BUNDLE_DECRYPT_TXT="${BACKUP_DIR}/DECRYPT.txt"
 FINAL_BUNDLE="${BACKUP_DIR}/vaultwarden-backup-bundle-${TODAY_DATE}.tar.gz"
 
 # --- tar + encrypt ---------------------------------------------------------
@@ -70,7 +71,12 @@ tar -czvf "$ARCHIVE_PATH" -C "$VW_DATA_DIR" . >> "$PHASE_LOG" 2>&1 \
     || fail "tar failed" 11
 log "archive created at $ARCHIVE_PATH ($(du -h "$ARCHIVE_PATH" | awk '{print $1}'))"
 
-log "encrypting with age (X25519, recipient=${AGE_RECIPIENT:0:20}...)"
+if [[ "$AGE_RECIPIENT" == age1pq1* ]]; then
+    AGE_KIND="post-quantum ML-KEM-768 hybrid"
+else
+    AGE_KIND="legacy X25519"
+fi
+log "encrypting with age ($AGE_KIND, recipient=${AGE_RECIPIENT:0:20}...)"
 "$AGE_BINARY" -r "$AGE_RECIPIENT" -o "$ENCRYPTED_ARCHIVE" "$ARCHIVE_PATH" \
     || fail "age encryption failed" 12
 log "encrypted archive at $ENCRYPTED_ARCHIVE"
@@ -78,7 +84,7 @@ log "encrypted archive at $ENCRYPTED_ARCHIVE"
 # --- sign with minisign ----------------------------------------------------
 
 if $SIGN_BACKUPS; then
-    log "signing encrypted archive with minisign"
+    log "signing encrypted archive with minisign (SLH-DSA key, .minisig2)"
     # -S = sign, -s = secret key, -m = message file, -x = output .minisig.
     # If MINISIGN_KEY_PASSPHRASE_FILE is set, read passphrase from it; else
     # assume the private key was generated without a passphrase (unattended).
@@ -106,6 +112,12 @@ log "generating manifest"
 ARCHIVE_SHA256=$(sha256sum "$ENCRYPTED_ARCHIVE" | awk '{print $1}')
 AGE_BINARY_SHA256=$(sha256sum "$AGE_BINARY" | awk '{print $1}')
 AGE_BINARY_WIN_SHA256=$(sha256sum "$AGE_BINARY_WIN" | awk '{print $1}')
+MINISIGN_BINARY_SHA256=""
+MINISIGN_BINARY_WIN_SHA256=""
+if $SIGN_BACKUPS; then
+    MINISIGN_BINARY_SHA256=$(sha256sum "$MINISIGN_BINARY" | awk '{print $1}')
+    MINISIGN_BINARY_WIN_SHA256=$(sha256sum "$MINISIGN_BINARY_WIN" | awk '{print $1}')
+fi
 
 {
     echo "timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -117,8 +129,8 @@ AGE_BINARY_WIN_SHA256=$(sha256sum "$AGE_BINARY_WIN" | awk '{print $1}')
     if $SIGN_BACKUPS; then
         echo "minisign_version=$MINISIGN_VERSION"
         echo "signature_sha256=$(sha256sum "$SIGNATURE_FILE" | awk '{print $1}')"
-        echo "minisign_binary_sha256=$(sha256sum "$MINISIGN_BINARY" | awk '{print $1}')"
-        echo "minisign_binary_win_sha256=$(sha256sum "$MINISIGN_BINARY_WIN" | awk '{print $1}')"
+        echo "minisign_binary_sha256=$MINISIGN_BINARY_SHA256"
+        echo "minisign_binary_win_sha256=$MINISIGN_BINARY_WIN_SHA256"
         echo "minisign_pubkey=$(grep -v '^untrusted' "$MINISIGN_PUBKEY_FILE" | tr -d '\n')"
     else
         echo "signed=false"
@@ -140,18 +152,16 @@ if $SIGN_BACKUPS; then
     # The pubkey string is recorded in the manifest for key-rotation lookup.
 fi
 
-if [[ -f "$DECRYPT_TXT" ]]; then
-    cp "$DECRYPT_TXT" "$BUNDLE_DECRYPT_TXT"
-else
-    warn "DECRYPT.txt not found at $DECRYPT_TXT, skipping"
-fi
+# No restore instructions in the bundle (removed 2026-12-11): whoever can
+# change a bundle could change its instructions too, and they'd be run
+# before the signature check proves anything. Restores follow RESTORE.md,
+# kept in the repo and with the keys.
 
 # --- final bundle ----------------------------------------------------------
 
 log "packaging final bundle"
 BUNDLE_FILES=("$(basename "$ENCRYPTED_ARCHIVE")" "$(basename "$MANIFEST")" "age" "age.exe")
 $SIGN_BACKUPS && BUNDLE_FILES+=("$(basename "$SIGNATURE_FILE")" "minisign" "minisign.exe")
-[[ -f "$BUNDLE_DECRYPT_TXT" ]] && BUNDLE_FILES+=("DECRYPT.txt")
 
 tar -czvf "$FINAL_BUNDLE" -C "$BACKUP_DIR" "${BUNDLE_FILES[@]}" >> "$PHASE_LOG" 2>&1 \
     || fail "final bundle creation failed" 14
@@ -165,8 +175,7 @@ PHASE_KV+=("bundle=$(basename "$FINAL_BUNDLE")" "size=$BUNDLE_SIZE")
 log "cleaning intermediate files"
 rm -f "$ARCHIVE_PATH" "$ENCRYPTED_ARCHIVE" "$SIGNATURE_FILE" "$MANIFEST" \
       "$BUNDLE_AGE_BINARY" "$BUNDLE_AGE_BINARY_WIN" \
-      "$BUNDLE_MINISIGN_BINARY" "$BUNDLE_MINISIGN_BINARY_WIN" \
-      "$BUNDLE_DECRYPT_TXT"
+      "$BUNDLE_MINISIGN_BINARY" "$BUNDLE_MINISIGN_BINARY_WIN"
 
 # --- check for newer upstream releases (informational only) ---------------
 #

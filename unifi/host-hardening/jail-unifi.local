@@ -1,0 +1,9 @@
+[sshd]
+enabled = true
+backend = auto
+port = 2222
+filter = sshd
+logpath = /var/log/auth.log
+maxretry = 3
+findtime = 10m
+bantime = 1h

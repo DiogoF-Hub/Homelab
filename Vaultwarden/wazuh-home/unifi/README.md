@@ -1,0 +1,120 @@
+# UniFi controller → Wazuh → Discord
+
+The UniFi controller (`unifi-home`, UniFi OS Server) sends its activity log to wazuh-home as CEF syslog: admin logins, config changes, devices adopted / offline / failed updates, PoE problems, Wi-Fi clients. Wazuh decodes it with the community ruleset **[ph0tacular/unifi-wazuh](https://github.com/ph0tacular/unifi-wazuh/tree/ba2fbb2552fdb1076b2cf6327b11da1fb333f029)** (commit `ba2fbb2`, 2026-09-23), and the few events worth knowing about go to **#unifi** on Discord (decided 2026-12-02: no logins, config changes or adoptions). It replaces the UniFi app's push notifications, which need Remote Access (off here).
+
+```
+UniFi controller 192.168.20.11 ──CEF, UDP 5140──> rsyslog on wazuh-home
+                                                  │ only from 192.168.20.11
+                                                  ▼
+                                       /var/log/unifi/unifi.log
+                                                  │ tailed by the manager (localfile)
+                                                  ▼
+                 unifi decoders + rules by ph0tacular (100102-100210)
+                                                  ▼
+                       custom-discord ──> #unifi (selected rules only)
+```
+
+**Credit:** the decoders and rules are by **ph0tacular**, from [github.com/ph0tacular/unifi-wazuh](https://github.com/ph0tacular/unifi-wazuh). `unifi_decoders.xml` and `unifi_rules.xml` here are copied unchanged from commit `ba2fbb2`; each starts with a comment linking its exact upstream file. Our own changes, if any are ever needed, go in a separate override file, so the upstream copies stay untouched and can be swapped for a newer commit (re-add the comment).
+
+## Files
+
+| File | Goes to (on `wazuh-home`) |
+|------|---------------------------|
+| `rsyslog-unifi.conf` | `/etc/rsyslog.d/11-unifi.conf`: UDP 5140 listener, only the controller |
+| `logrotate-unifi` | `/etc/logrotate.d/unifi`: daily rotation, 7 kept |
+| `manager-unifi-localfile.xml` | appended to `/var/ossec/etc/ossec.conf`: the manager reads the file |
+| `unifi_decoders.xml` | `/var/ossec/etc/decoders/unifi_decoders.xml` (660 wazuh:wazuh); upstream: [unifi_decoders.xml](https://github.com/ph0tacular/unifi-wazuh/blob/ba2fbb2552fdb1076b2cf6327b11da1fb333f029/unifi_decoders.xml) |
+| `unifi_rules.xml` | `/var/ossec/etc/rules/unifi_rules.xml` (660 wazuh:wazuh); upstream: [unifi_rules.xml](https://github.com/ph0tacular/unifi-wazuh/blob/ba2fbb2552fdb1076b2cf6327b11da1fb333f029/unifi_rules.xml) |
+
+The Discord side lives in [`../integrations/`](../integrations/): the UniFi block in `manager-discord-integration.xml` and `UNIFI_ALERTS` / `format_unifi` in `custom-discord.py`.
+
+Rule IDs: the UniFi set uses 100102-100210; ours are 100250 and up (see the rule-ID map in [`../README.md`](../README.md)), so they don't clash. `unifi_rules.xml` starts with a letter, so it sorts after Wazuh's numbered stock rules (ph0tacular's [RULE_LOAD_ORDER.md](https://github.com/ph0tacular/unifi-wazuh/blob/ba2fbb2552fdb1076b2cf6327b11da1fb333f029/RULE_LOAD_ORDER.md) explains why that matters).
+
+## What reaches Discord
+
+There's no UniFi gateway here (OPNsense is the router), so the traffic, IPS, firewall and WAN rules (100104-100107, 100111, 100121-100124, 100128-100130, 100150-100152) never fire. OPNsense and Suricata cover that part. UniFi OS events (100103): on a UniFi console they need a second export (Settings → Control Plane → Integrations → Activity Logging), but UniFi OS Server has no separate one (that page redirects to the Network app's Integrations, checked 2026-12-08). None has arrived so far (no activity yet); whether the one export carries them is to be seen at the next UniFi update. Their CEF line is malformed, with no usable severity, and Ubiquiti doesn't list their types (seen elsewhere: `admins`, `updates`). There's no UniFi switch either, so the PoE budget rules (100125, 100127) are left out.
+
+| Discord | Rules |
+|---|---|
+| **@** | 100116 device offline, 100131 device update failed, 100126 AP underpowered, 100153 a client disconnected 8 times in a minute (possible deauth) |
+| post, no @ | 100103 UniFi OS event (e.g. `updates`: "Network has been updated to ...") |
+| dashboard only | 100103 of type `admins` (a console login), 100114 admin login, 100110 config change, 100115 device adopted, Wi-Fi / wired client connect, disconnect, roam (100108, 100109, 100112, 100113, 100117-100119), the catch-all 100199 |
+
+## Setup
+
+### 1. UniFi: send the activity log
+
+Settings → CyberSecure → Traffic Logging → **Activity Logging (Syslog)** = **SIEM Server**: all Contents categories, Server Address `192.168.30.2`, Port `5140`, Apply. The page says it needs a UniFi gateway; the controller's own events are sent anyway (tested 2026-12-02: a UI login gave event 544 "Network Accessed").
+
+### 2. OPNsense and UFW
+
+VLANMGMT rule above the RFC1918 block: pass UDP, `UNIFI` → `WAZUH`, port 5140, "Allow UniFi syslog to Wazuh". On wazuh-home:
+
+```bash
+sudo ufw allow from 192.168.20.11 to any port 5140 proto udp comment 'UniFi syslog'
+```
+
+### 3. rsyslog and logrotate
+
+```bash
+sudo mkdir -p /var/log/unifi
+```
+```bash
+sudo nano /etc/rsyslog.d/11-unifi.conf
+```
+```bash
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
+```
+```bash
+sudo ss -ulpn | grep ':5140'
+```
+```bash
+sudo nano /etc/logrotate.d/unifi
+```
+
+### 4. The decoders and rules
+
+Paste `unifi_decoders.xml` into `/var/ossec/etc/decoders/unifi_decoders.xml` and `unifi_rules.xml` into `/var/ossec/etc/rules/unifi_rules.xml` (empty the file, nano, hash check, like every other file), then give them Wazuh's owner and mode:
+
+```bash
+sudo chown wazuh:wazuh /var/ossec/etc/decoders/unifi_decoders.xml /var/ossec/etc/rules/unifi_rules.xml
+```
+```bash
+sudo chmod 660 /var/ossec/etc/decoders/unifi_decoders.xml /var/ossec/etc/rules/unifi_rules.xml
+```
+
+### 5. Wazuh: localfile, Discord, restart
+
+1. Append `manager-unifi-localfile.xml` and the UniFi `<integration>` block from `../integrations/manager-discord-integration.xml` to `/var/ossec/etc/ossec.conf`.
+2. Deploy the updated `custom-discord.py` as `/var/ossec/integrations/custom-discord`, and add the #unifi webhook to `/var/ossec/integrations/discord-webhooks.json` as `"unifi"`.
+3. Check, restart, check:
+
+```bash
+sudo /var/ossec/bin/wazuh-analysisd -t
+```
+```bash
+sudo systemctl restart wazuh-manager
+```
+```bash
+sudo grep unifi.log /var/ossec/logs/ossec.log | tail -2
+```
+
+## Test
+
+`sudo /var/ossec/bin/wazuh-logtest`, then paste a line as it lands in `/var/log/unifi/unifi.log`, for example:
+
+```
+Dec  2 15:15:34 e5f61f95c57f CEF: 0|Ubiquiti|UniFi Network|10.6.109|544|Network Accessed|4|UNIFIcategory=Audit UNIFIsite=Default UNIFIhost=unifi-home UNIFIaccessMethod=web UNIFIadmin=Admin Name src=100.64.0.10 UNIFIutcTime=2026-12-02T14:15:34.771Z msg=Admin Name accessed UniFi Network using the web. Source IP: 100.64.0.10
+```
+
+Expected: decoder `unifi`, rule **100114** "Admin Accessed UniFi via web", and no #unifi message (logins stay in the dashboard). The hostname in the lines is the controller's container ID (it changes if the container is recreated); rsyslog filters on the sender's IP, so that doesn't matter.
+
+## To check
+
+- [ ] **At the next UniFi update** (the nightly report shows a new UniFi OS or Network version; updates run at 02:00): do UniFi OS events (100103) come through the one SIEM export? On wazuh-home that morning:
+
+  ```bash
+  sudo zgrep -h "UniFi OS" /var/log/unifi/unifi.log /var/log/unifi/unifi.log.1 2>/dev/null | tail -3
+  ```
+
+  A line back: it works (a quiet update message in #unifi), note it here. Nothing: UniFi OS Server doesn't send them; 100103 stays dormant, the nightly report still covers updates.

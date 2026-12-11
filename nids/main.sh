@@ -136,6 +136,20 @@ maint_on_exit() {
     fi
 }
 
+# maint_kv_set KEY VALUE: set one key=value of the status line, replacing
+# it if it's already there (the apt snapshot runs again after an
+# apt-listbugs retry).
+maint_kv_set() {
+    local key="$1" val="$2" i
+    for i in "${!MAINT_KV[@]}"; do
+        if [[ "${MAINT_KV[$i]}" == "$key="* ]]; then
+            MAINT_KV[i]="$key=$val"
+            return
+        fi
+    done
+    MAINT_KV+=("$key=$val")
+}
+
 # maint_apt_snapshot: right after apt-get update, record what is about to
 # be upgraded (held packages left out, they're never upgraded here) and
 # which held packages have a newer version waiting (wazuh-agent, upgraded
@@ -153,9 +167,54 @@ maint_apt_snapshot() {
             MAINT_HELD_UPDATES+=("$p → $cand")
         fi
     done
-    MAINT_KV+=("apt_count=${#MAINT_UPGRADABLE[@]}"
-               "apt_upgraded=$(IFS=,; echo "${MAINT_UPGRADABLE[*]}")"
-               "held_updates=$(IFS=,; echo "${MAINT_HELD_UPDATES[*]}")")
+    maint_kv_set apt_count "${#MAINT_UPGRADABLE[@]}"
+    maint_kv_set apt_upgraded "$(IFS=,; echo "${MAINT_UPGRADABLE[*]}")"
+    maint_kv_set held_updates "$(IFS=,; echo "${MAINT_HELD_UPDATES[*]}")"
+}
+
+# listbugs_pins: the packages apt-listbugs has pinned (held back) because of
+# an open critical/grave Debian bug, as "pkg (#NNN: title)" joined with ", ".
+# Empty when there are none (or apt-listbugs isn't installed). apt-listbugs
+# writes one block per package to /etc/apt/preferences.d/apt-listbugs and
+# its daily timer removes the block once the bug is fixed. Same function as
+# dmz-gw, the VPS and the Vault VM.
+listbugs_pins() {
+    local f=/etc/apt/preferences.d/apt-listbugs
+    [[ -r "$f" ]] || return 0
+    awk '
+        /^Explanation: +#[0-9]+:/ { sub(/^Explanation: +/, ""); bug = (bug ? bug "; " : "") $0 }
+        /^Package:/               { pkg = $2 }
+        /^[[:space:]]*$/          { if (pkg) out = out (out ? ", " : "") pkg (bug ? " (" bug ")" : ""); pkg = ""; bug = "" }
+        END                       { if (pkg) out = out (out ? ", " : "") pkg (bug ? " (" bug ")" : ""); printf "%s", out }
+    ' "$f"
+}
+
+# apt_full_upgrade: apt-get full-upgrade, retried once when apt-listbugs is
+# what stopped it. On an open critical/grave bug in a new version,
+# apt-listbugs pins that package at the installed version and aborts the
+# WHOLE run, so without a retry one buggy package would hold back every
+# update, security fixes included. The pin only takes effect in a new apt
+# session, so the retry upgrades everything else and leaves the buggy
+# package where it is; the run reports degraded with the pinned package and
+# its bug. Same logic as dmz-gw's apt_with_listbugs_retry. apt's output
+# still goes to this run's log (stdout).
+apt_full_upgrade() {
+    local out rc
+    out=$(mktemp)
+    apt-get "${APT_CONF_OPTS[@]}" full-upgrade -y 2>&1 | tee "$out"
+    rc=${PIPESTATUS[0]}
+    if (( rc != 0 )) && grep -q 'apt-listbugs apt returned an error code' "$out"; then
+        echo "[!] apt-listbugs stopped the full upgrade and pinned: $(listbugs_pins); retrying once without them"
+        maint_apt_snapshot
+        if apt-get "${APT_CONF_OPTS[@]}" full-upgrade -y; then
+            MAINT_ERRORS+=("apt-listbugs held back $(listbugs_pins) (open critical bug), everything else upgraded")
+        else
+            MAINT_ERRORS+=("apt-get full-upgrade failed, also after apt-listbugs pinned $(listbugs_pins)")
+        fi
+    elif (( rc != 0 )); then
+        MAINT_ERRORS+=("apt-get full-upgrade failed")
+    fi
+    rm -f "$out"
 }
 
 # Set after the lock, so a second copy that just exits doesn't report.
@@ -241,7 +300,14 @@ UCF_FORCE_CONFFOLD=1 apt-get install --only-upgrade "${APT_CONF_OPTS[@]}" openss
 # Held packages (wazuh-agent) are listed as "kept back" and skipped;
 # a newer version of them shows in the report (held_updates).
 echo -e "\n[->] Full upgrade..."
-apt-get "${APT_CONF_OPTS[@]}" full-upgrade -y || MAINT_ERRORS+=("apt-get full-upgrade failed")
+apt_full_upgrade
+
+# Packages apt-listbugs holds back (tonight or an earlier night), with the
+# bug, so the report says why they aren't upgrading. Empty = none held.
+LISTBUGS_PINS=$(listbugs_pins)
+if [[ -n "$LISTBUGS_PINS" ]]; then
+    MAINT_KV+=("listbugs_pins=$LISTBUGS_PINS")
+fi
 
 echo -e "\n[->] Cleaning up..."
 apt-get autoremove --purge -y

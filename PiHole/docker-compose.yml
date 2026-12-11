@@ -1,5 +1,5 @@
 services:
-  # DNS-over-HTTPS forwarder, sits between Pi-hole and Cloudflare
+  # DNS-over-HTTPS forwarder, sits between Pi-hole and Quad9
   dnsproxy:
     image: adguard/dnsproxy:latest
     container_name: dnsproxy
@@ -7,15 +7,15 @@ services:
     command: >
       -l 127.0.0.1
       -p 5335
-      -u https://family.cloudflare-dns.com/dns-query
-      -b 1.1.1.1:53
-      -b 1.0.0.1:53
+      -u https://dns.quad9.net/dns-query
+      -b 9.9.9.9:53
+      -b 149.112.112.112:53
       --cache
     # -l 127.0.0.1  bound to loopback only, so nothing off-box can reach it
     # -p 5335       non-standard port, keeps it clear of Pi-hole on 53
-    # -u            upstream DoH endpoint, Cloudflare family filtering
+    # -u            upstream DoH endpoint, Quad9 (drops known malicious domains)
     # -b            plain DNS bootstrap servers, only used to resolve the DoH hostname itself
-    # --cache       local cache, cuts repeat round trips to Cloudflare
+    # --cache       local cache, cuts repeat round trips to Quad9
     restart: unless-stopped
 
   pihole:
@@ -26,53 +26,12 @@ services:
       TZ: 'Europe/Luxembourg'
       FTLCONF_webserver_api_password: ${FTLCONF_webserver_api_password}
 
-      # Local DNS domain
-      FTLCONF_dns_domain_name: 'localdomain'
-
-      # Local DNS Records, format: "IP HOSTNAME [HOSTNAME ...]"
-      # NOTE: this array REPLACES the web UI list and makes that page read-only.
-      # Every record you want must be listed here.
-      # EXAMPLE VALUES, replace with your own.
-      # The wpad entries are generic hardening, keep them: they sinkhole
-      # Web Proxy Auto-Discovery so a hostile network cannot serve a PAC file.
-      FTLCONF_dns_hosts: |-
-        192.168.173.1 router.localdomain router
-        192.168.173.3 switch1.localdomain switch1
-        192.168.173.20 nas.localdomain nas
-        192.168.173.30 proxy.localdomain proxy
-        0.0.0.0 wpad
-        :: wpad
-        0.0.0.0 wpad.localdomain
-        :: wpad.localdomain
-
-      # Reverse servers, formerly conditional forwarding.
-      # Sends PTR lookups for these ranges to the server that knows the names
-      # (here OPNsense Unbound, which is also the DHCP server).
-      # Format: "<enabled>,<ip-range>[/<prefix>],<server>[#<port>][,<domain>]"
-      # EXAMPLE VALUES, replace with your own
-      FTLCONF_dns_revServers: |-
-        true,192.168.173.0/24,192.168.173.1,localdomain
-        true,192.168.50.0/24,192.168.173.1,localdomain
-        true,100.64.0.0/10,100.100.100.100,example.ts.net
-
-      # Answer private-range reverse lookups locally with NXDOMAIN instead of
-      # forwarding them upstream, so internal network layout never leaks.
-      # revServers above takes precedence for the ranges it covers.
-      FTLCONF_dns_bogusPriv: 'true'
-
-      # Hide from Top Domains and Query Log WITHOUT blocking. Regex, one per line.
-      # Backslashes are doubled here because FTL's env parser strips one level;
-      # in the web UI textarea you write single backslashes instead.
-      # Line 1: wpad noise picked up on untrusted networks.
-      # Line 2: b/db/r/dr/lb._dns-sd._udp Bonjour service discovery queries.
-      FTLCONF_webserver_api_excludeDomains: |-
-        ^wpad\\.
-        \\._dns-sd\\._udp\\.
-
-      # Rate limiting off because OPNsense Unbound forwards to Pi-hole,
-      # so every query arrives from one source IP and would trip the limit.
-      FTLCONF_dns_rateLimit_count: '0'
-      FTLCONF_dns_rateLimit_interval: '0'
+      # Set in the web UI, NOT here: every FTLCONF_ variable makes its setting
+      # read-only in the UI, and a UI change to it is lost at the next
+      # container restart. See "Set in the web UI" in README.md for the values:
+      #   dns.domain.name (localdomain), local DNS records + the wpad sinkhole,
+      #   conditional forwarding (dns.revServers), dns.bogusPriv,
+      #   webserver.api.excludeDomains, rate limiting (dns.rateLimit).
 
       # pi.hole answers with the address of the interface the query came in
       # on: the LAN address on the LAN, the Pi-hole's own Tailscale address
@@ -86,18 +45,23 @@ services:
       # Do not block iCloud Private Relay, avoids the persistent dashboard warning
       FTLCONF_dns_specialDomains_iCloudPrivateRelay: 'false'
 
+      # adguard/dnsproxy listener, loopback only
+      FTLCONF_dns_upstreams: '127.0.0.1#5335'
+
+      # Web interface served only on 443 over HTTPS
+      FTLCONF_webserver_port: '443s'
+
+      # Force SafeSearch on Google, Bing and DuckDuckGo (not YouTube): Quad9
+      # only drops malicious domains, it has no adult-content filter.
+      # Each pair is "<domain>,<target>"; add the Google country domains you use.
+      FTLCONF_dns_cnameRecords: 'google.com,forcesafesearch.google.com;www.google.com,forcesafesearch.google.com;www.google.lu,forcesafesearch.google.com;www.google.fr,forcesafesearch.google.com;www.google.pt,forcesafesearch.google.com;www.bing.com,strict.bing.com;duckduckgo.com,safe.duckduckgo.com'
+
       # No NTP: the router is the network's time server and the host keeps
       # its own clock with systemd-timesyncd. Otherwise FTL answers NTP on 123
       # and also sets the host's clock.
       FTLCONF_ntp_ipv4_active: 'false'
       FTLCONF_ntp_ipv6_active: 'false'
       FTLCONF_ntp_sync_active: 'false'
-
-      # adguard/dnsproxy listener, loopback only
-      FTLCONF_dns_upstreams: '127.0.0.1#5335'
-
-      # Web interface served only on 443 over HTTPS
-      FTLCONF_webserver_port: '443s'
     volumes:
       - /home/pi/pihole/data/etc-pihole:/etc/pihole
     cap_add:
