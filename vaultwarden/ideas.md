@@ -1842,3 +1842,82 @@ put their own auth in front), the opposite of what this is about.
 
 - 404 or 403 on the public path.
 - Port number for the LAN-only listener (7002 or another free one).
+
+---
+
+## 15. Restore tools kept with the keys
+
+### What
+
+Keep the official age and minisign binaries next to the keys, in the
+VeraCrypt container on all three key sticks (docs/backups.md §Failure
+modes and recovery): `age.exe` and `minisign.exe`, plus the Linux
+`age` and `minisign` (about 15 MB for age v1.4.0 and minisign 2.0.1).
+A restore runs those, never the copies inside the bundle. `RESTORE.md`
+and the `DECRYPT.txt` kept with the keys say so first and keep today's
+check (bundled binaries vs. the official release, byte for byte) as
+the fallback.
+
+### Why
+
+Today the bundled tools are trusted only after `RESTORE.md` downloads
+the same release from GitHub and compares them. That needs internet
+and GitHub on the day of the restore, and it trusts whatever GitHub
+serves that day (#8 covers the same gap at install time). Tools kept
+with the keys:
+
+- make a swapped binary inside a bundle harmless: it never runs;
+- work offline, with no GitHub;
+- add no new secret on the VM.
+
+Alternatives discussed on 2026-12-11:
+
+- **One random password on every bundle:** the backup job would need
+  it on the VM, next to `minisign.key`, so it only stops someone who
+  can change TrueNAS or the Storage Box but not the VM, which the
+  official-release check already catches. Opening it needs a trusted
+  tool before the bundled ones anyway, and losing it would lock every
+  bundle.
+- **Keeping the tool hashes with the keys:** same protection, but the
+  list changes with every age / minisign upgrade, and the keys are on
+  three sticks in three places.
+
+### How
+
+1. On the PC: download the official releases of the versions in
+   `lib.sh` (`AGE_VERSION`, `MINISIGN_VERSION`) and compare the four
+   binaries with the SHA-256 that `setup-age.sh` / `setup-minisign.sh`
+   printed on the VM: two independent sources have to agree.
+2. Update `RESTORE.md` and `DECRYPT.txt`: the container's tools first,
+   today's check as the fallback.
+3. One trip per stick: the tools, `DECRYPT.txt` (not on the sticks
+   yet) and the current `RESTORE.md` into the container.
+4. A test restore with the tools from my own stick.
+
+Routine upgrades don't touch the sticks: files made by a newer age
+still decrypt with an older one as long as the key type stays the
+same, and minisign signatures normally work the same way. A test
+restore with my own stick's tools after each upgrade proves it. The
+sticks only need new tools after a format change (the last one, the
+post-quantum switch on 2026-12-10, came with new keys, which meant a
+trip anyway) or, rarely, a security fix in how the tools read files.
+
+### What this does NOT fix
+
+- The keys themselves: whatever can read the mounted container gets
+  the keys and the tools alike. A passphrase on the age identity would
+  cover that (below).
+- A bundle the container's tools can't read (a newer format) falls
+  back to today's check, which needs GitHub.
+- A compromised VM: it can still sign and ship bad data. The signature
+  only proves the bundle came from the VM.
+
+### Decide before implementing
+
+- Whether a passphrase on the age identity goes in the same trip:
+  `age -p` on `identity-pq-2026-12.txt`, then `age -d -i` asks for it
+  (tested with age v1.4.0 and a post-quantum key on 2026-12-11). The
+  identity check in `RESTORE.md` Step 0 (`^AGE-SECRET-KEY-PQ-1`) would
+  have to accept the encrypted file. The passphrase must be written
+  down somewhere separate (not in Vaultwarden itself).
+- macOS builds too, or Windows and Linux only.
