@@ -139,7 +139,7 @@ Homelab/
 │   └── truenas-script.env.example            # template for its host values (hosts, ports, keys, Storage Box); the real one stays on TrueNAS
 │
 └── unifi/                                    # unifi-home: UniFi OS Server VM (controller for the access points)
-    ├── README.md                             # VM, ports, updates, clean shutdown, cert, backups, hardening, agent, pull
+    ├── README.md                             # VM, ports, updates, clean shutdown, cert, backups, hardening, Wazuh agent + syslog, pull
     ├── channel-plan.svg                      # picture for the README: 5 GHz channels vs the weather radar band
     ├── main.sh                               # nightly update (Debian only; reports the UniFi versions) + UniFi backups
     ├── backup.env.example                    # template: the svc-backup login main.sh downloads the System Backup with
@@ -312,9 +312,11 @@ log line on a VM ──► Wazuh agent ──► wazuh-home ──► decoder + 
                                      (manager)                                  (filters, formats,
                                                                                  picks the channel,
                                                                                  decides the @)
+
+OPNsense, UniFi controller ──► syslog (UDP 514, 5140) ──► rsyslog on wazuh-home ──► log file ──► manager, then as above
 ```
 
-1. **Each VM writes what happens to a log file.** Some are standard (`fail2ban.log`, `dpkg.log`, Squid's `access.log`). Others are written for Wazuh on purpose: small sidecars turn Pi-hole's query database and ModSecurity's audit log into clean JSON lines, and every nightly maintenance script ends with one JSON status line. OPNsense has no agent and sends its firewall log over syslog instead.
+1. **Each VM writes what happens to a log file.** Some are standard (`fail2ban.log`, `dpkg.log`, Squid's `access.log`). Others are written for Wazuh on purpose: small sidecars turn Pi-hole's query database and ModSecurity's audit log into clean JSON lines, and every nightly maintenance script ends with one JSON status line. Two sources send syslog straight to wazuh-home instead of going through an agent: OPNsense its firewall log (UDP 514; it has no agent), and the UniFi controller its activity log as CEF (UDP 5140; unifi-home's agent only ships its own fail2ban and maintenance lines). rsyslog on wazuh-home writes each to a file the manager reads.
 2. **The Wazuh agent on each VM ships those lines** to the manager on `wazuh-home`, encrypted, over TCP 1514.
 3. **The manager decodes each line and runs it through the rules.** Each pipeline has its own block of rule IDs, and the rule's level says how serious it is. Everything is stored in the Wazuh dashboard (alerts 180 days), whether it reaches Discord or not.
 4. **A few rules are wired to the integrator.** The `<integration>` blocks in the manager's `ossec.conf` decide which alerts are handed to `custom-discord`, a single Python script (stdlib only).
