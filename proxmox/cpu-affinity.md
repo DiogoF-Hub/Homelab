@@ -8,9 +8,9 @@ How the Proxmox host keeps the internet-facing VM off the CPU cores the other VM
 
 The host CPU is an Intel Xeon E5-2699 v3 (18 cores, 36 threads) with SMT (Hyper-Threading) on. The kernel reports three issues as "SMT vulnerable":
 
-- **L1TF** (L1 Terminal Fault)
-- **MDS** (Microarchitectural Data Sampling)
-- **MMIO Stale Data**
+- **L1TF** (L1 Terminal Fault): CVE-2018-3646, the variant that hits VMs. The kernel says so at every boot: `kvm_intel: L1TF CPU bug present and SMT on, data leak possible.` [Kernel docs](https://www.kernel.org/doc/html/latest/admin-guide/hw-vuln/l1tf.html)
+- **MDS** (Microarchitectural Data Sampling): CVE-2018-12126, CVE-2018-12127, CVE-2018-12130, CVE-2019-11091. [Kernel docs](https://www.kernel.org/doc/html/latest/admin-guide/hw-vuln/mds.html)
+- **MMIO Stale Data**: CVE-2022-21166 (Device Register Partial Write, the only variant on server CPUs like this Xeon). [Kernel docs](https://www.kernel.org/doc/html/latest/admin-guide/hw-vuln/processor_mmio_stale_data.html)
 
 All three are side-channel leaks between the two threads of one physical core. Code running inside one VM can read fragments of data that another VM is processing at the same moment on the sibling thread. The leak is read-only and gives random fragments, so it's hard to exploit, but it's real.
 
