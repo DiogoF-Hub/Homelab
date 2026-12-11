@@ -26,7 +26,8 @@ Homelab/
 │
 ├── vaultwarden/
 │   ├── .env.template
-│   ├── README.md
+│   ├── README.md                             # the overview: highlights, diagram, links to the docs
+│   ├── docs/                                 # topic docs: infrastructure, deployment, BunkerWeb, CrowdSec, egress, hardening, logs, automation, backups
 │   ├── REBUILD.md
 │   ├── RESTORE.md
 │   ├── ideas.md
@@ -202,7 +203,7 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
   * `scripts/poduser_scripts/start-containers.sh` runs at `@reboot` to bring the stack back up
   * [`truenas/truenas-script.sh`](truenas/README.md) runs on the TrueNAS host to pull backups + logs and push the backups to Hetzner
 
-See [`vaultwarden/README.md`](./vaultwarden/README.md) for the full deployment, log-pipeline, and firewall documentation, [`vaultwarden/REBUILD.md`](./vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`vaultwarden/RESTORE.md`](./vaultwarden/RESTORE.md) for backup-restore instructions.
+See [`vaultwarden/README.md`](./vaultwarden/README.md) for the overview and [`vaultwarden/docs/`](./vaultwarden/docs/) for the full deployment, log-pipeline, and firewall documentation, [`vaultwarden/REBUILD.md`](./vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`vaultwarden/RESTORE.md`](./vaultwarden/RESTORE.md) for backup-restore instructions.
 
 ---
 
@@ -352,7 +353,7 @@ Maintenance colours: 🟢 OK, 🔵 OK with updated container images, 🟠 degrad
 - **wazuh-home itself being down.** It's the one that sends the messages, so if it's down, nothing arrives. Silence on a night with no 🟢 Wazuh report is the hint.
 - **A maintenance run that never started** (cron broken, VM off). The report fires when a run finishes. For the Vault VM, an external dead-man's switch (`DEADMAN_URL`) covers this.
 
-Rule IDs, decoders, the integrator and every `<integration>` block are in [`wazuh/`](wazuh/README.md); the per-channel table with the exact rules is in [`vaultwarden/README.md` § Discord notifications](vaultwarden/README.md#discord-notifications).
+Rule IDs, decoders, the integrator and every `<integration>` block are in [`wazuh/`](wazuh/README.md); the per-channel table with the exact rules is in [`vaultwarden/docs/logging.md` § Discord notifications](vaultwarden/docs/logging.md#discord-notifications).
 
 ---
 

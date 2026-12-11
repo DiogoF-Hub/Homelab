@@ -184,7 +184,7 @@ wazuh/modsec/vault-modsec-agent.localfile.xml.
 
 Own subdirectory so logrotate can target the dir cleanly. Rotation
 config deployed by hand to /etc/logrotate.d/modsec-events; canonical
-text in vaultwarden/README.md. Daily, keep 14, compress, copytruncate.
+text in vaultwarden/docs/logging.md. Daily, keep 14, compress, copytruncate.
 Opened in append mode so copytruncate keeps our writes landing at EOF.
 """
 

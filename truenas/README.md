@@ -58,7 +58,7 @@ PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521
 * **Never loses what is already there.** A log that's already on TrueNAS is kept when it's the same, replaced when the new copy starts with it (the host appended to it), and otherwise the new copy goes below the old one after a separator line. A backup bundle is saved with its own time in the name (`vaultwarden-backup-bundle-YYYY-MM-DD-HHMMSS.tar.gz`), so a second bundle on the same day gets its own file. A missing file is skipped (`[SKIP]`), not an error.
 * **Off-site:** the day's bundle goes to the Storage Box with rclone (remote `hetzner_box`), after a free-space check; the upload log is in `Logs/vaultwarden/Hetzner`. No bundle that day: no upload.
 * **Retention:** 90 days, on TrueNAS and on the Storage Box. Old files are only deleted after a successful upload.
-* **Plain `scp`, never `scp -O`:** OpenSSH 9.0+ `scp` talks SFTP, the only thing `fetcher` may use. Why `fetcher` can't do anything else (SFTP only, the key only works from TrueNAS, read-only on what it serves) is explained for the Vault VM in [`vaultwarden/README.md`](../vaultwarden/README.md#off-site-replication-truenas-via-cron); every host has the same setup, described in its own README.
+* **Plain `scp`, never `scp -O`:** OpenSSH 9.0+ `scp` talks SFTP, the only thing `fetcher` may use. Why `fetcher` can't do anything else (SFTP only, the key only works from TrueNAS, read-only on what it serves) is explained for the Vault VM in [`vaultwarden/docs/automation.md`](../vaultwarden/docs/automation.md#off-site-replication-truenas-via-cron); every host has the same setup, described in its own README.
 
 ### Files
 

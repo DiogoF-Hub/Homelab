@@ -50,7 +50,7 @@ services:
       # Rootless-podman caveat: the host-side bind to 80/443 requires the
       # poduser to be allowed to open privileged ports. Lower the kernel's
       # `net.ipv4.ip_unprivileged_port_start` to 80 once on the VM. Full
-      # commands (live + persist-across-reboots) in the README under
+      # commands (live + persist-across-reboots) in docs/infrastructure.md under
       # § Infrastructure Setup → Host Tuning → "Unprivileged port
       # binding for rootless Podman".
       # (CAP_NET_BIND_SERVICE on the container above only governs the
@@ -500,7 +500,7 @@ services:
       TZ: "${TZ}"
       # Login to LAPI as a watcher machine, registered once with
       # `cscli machines add crowdsec-web-ui --password ... -f /dev/null`
-      # (lives in the crowdsec-db volume; README § CrowdSec Web UI).
+      # (lives in the crowdsec-db volume; docs/crowdsec.md § CrowdSec Web UI).
       CONFIG_INSTANCE_ID: "vault"
       CONFIG_INSTANCE_NAME: "Vault VM"
       CONFIG_INSTANCE_LAPI_URL: "http://crowdsec:8080"

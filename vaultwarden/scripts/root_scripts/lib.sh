@@ -133,7 +133,7 @@ readonly AGE_BINARY="${AGE_TOOLS_DIR}/${AGE_VERSION}/age"
 readonly AGE_BINARY_WIN="${AGE_TOOLS_DIR}/${AGE_VERSION}/age.exe"
 readonly AGE_RECIPIENT_FILE="${ROOT_VAULT_DIR}/age-recipient.txt"
 
-# ---- minisign (backup signing, see README §Minisign Key Pair Generation) ---------
+# ---- minisign (backup signing, see docs/backups.md §Minisign Key Pair Generation) ---
 #
 # Pinned the same way age is pinned: setup-minisign.sh downloads Linux +
 # Windows binaries into /srv/tools/minisign/<version>/ and this file
@@ -386,7 +386,7 @@ verify_age_prereqs() {
     # age1pq1... = post-quantum hybrid (ML-KEM-768); plain age1... = the
     # legacy X25519 key, which age v1.4.0+ itself warns about
     if [[ "$AGE_RECIPIENT" != age1pq1* ]]; then
-        warn "age recipient is a legacy X25519 key, not post-quantum: make a new one with age-keygen >= v1.4.0 (README §Age Key Pair Generation)"
+        warn "age recipient is a legacy X25519 key, not post-quantum: make a new one with age-keygen >= v1.4.0 (docs/backups.md §Age Key Pair Generation)"
     fi
     log "age $AGE_VERSION ready, recipient=${AGE_RECIPIENT:0:20}..."
 }
@@ -396,7 +396,7 @@ verify_age_prereqs() {
 verify_minisign_prereqs() {
     [[ -x "$MINISIGN_BINARY" ]]     || fail "minisign binary missing or not executable: $MINISIGN_BINARY (run setup-minisign.sh $MINISIGN_VERSION)" 13
     [[ -f "$MINISIGN_BINARY_WIN" ]] || fail "minisign.exe binary missing: $MINISIGN_BINARY_WIN (run setup-minisign.sh $MINISIGN_VERSION)" 13
-    [[ -f "$MINISIGN_KEY" ]]        || fail "minisign private key missing: $MINISIGN_KEY (see README §Minisign Key Pair Generation)" 13
+    [[ -f "$MINISIGN_KEY" ]]        || fail "minisign private key missing: $MINISIGN_KEY (see docs/backups.md §Minisign Key Pair Generation)" 13
     [[ -f "$MINISIGN_PUBKEY_FILE" ]] || fail "minisign public key missing: $MINISIGN_PUBKEY_FILE" 13
 
     local perms

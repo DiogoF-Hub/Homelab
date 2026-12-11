@@ -139,7 +139,7 @@ Apply with `sudo sysctl --system`.
 ## Host hardening (done, same set as the Vault VM)
 
 Every file is in [`host-hardening/`](host-hardening/), the same content as the Vault VM's
-copies; the reasons are in [`../vaultwarden/README.md`](../vaultwarden/README.md) § Host hardening.
+copies; the reasons are in [`../vaultwarden/docs/hardening.md`](../vaultwarden/docs/hardening.md) § Host hardening.
 
 - [x] sudo: `/etc/sudoers.d/50-hardening` ([`host-hardening/sudoers-hardening`](host-hardening/sudoers-hardening), through `visudo -cf` on a temp copy, mode 0440) and `/etc/logrotate.d/sudo-log` ([`host-hardening/logrotate-sudo-log`](host-hardening/logrotate-sudo-log))
 - [x] `/dev/shm` mounted `noexec,nosuid,nodev` (fstab line)

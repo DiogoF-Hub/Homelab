@@ -26,7 +26,7 @@ Pinning of the minisign binary itself is handled by `setup-minisign.sh`
 
 See: `scripts/root_scripts/backup.sh`,
 `scripts/setups_scripts/setup-minisign.sh`,
-README §Minisign Key Pair Generation, README §Backup and Redundancy.
+docs/backups.md §Minisign Key Pair Generation, docs/backups.md.
 
 ---
 
@@ -221,7 +221,7 @@ the proxy-home VM itself was merged into the LAN Pi-hole VM, which now
 runs Squid next to Pi-hole.
 
 See: `wazuh/README.md` for the current architecture and apply
-procedure; README §Outbound DNS via the LAN Pi-hole + Wazuh visibility.
+procedure; docs/egress.md §Outbound DNS via the dmz-gw Pi-hole + Wazuh visibility.
 The allowlist-anomaly follow-on (alert when a Vault VM lookup is for a
 domain not on the Squid allowlist) is part of the broader Wazuh
 rollout, see idea #7, Phase C, subsection "Allowlist-anomaly alert for
@@ -447,7 +447,7 @@ Restore is **deliberately not** part of the phase set, kept off the
 production VM, manual and intentional. Idea #5 covers that path.
 
 See: `scripts/root_scripts/{main,lib,backup,docker-update,system-update,reboot}.sh`,
-README §Automation Scripts.
+docs/automation.md.
 
 ---
 
@@ -1055,7 +1055,7 @@ trusts.
        || { echo "[ERROR] upstream signature verification failed"; exit 1; }
    ```
 
-3. Document the trust anchor in the README §Minisign Key Pair
+3. Document the trust anchor in docs/backups.md §Minisign Key Pair
    Generation section (or a sibling subsection), where the pubkey was
    sourced from, when, and how to re-verify it if future-you gets
    paranoid.
@@ -1083,7 +1083,7 @@ trusts.
        || fail "age upstream signature verification failed"
    ```
 
-3. Document in a sibling subsection of README §Age Key Pair Generation
+3. Document in a sibling subsection of docs/backups.md §Age Key Pair Generation
    how to install `cosign` and what trust-on-first-install means for
    the sigstore root.
 
@@ -1227,7 +1227,7 @@ Wiring:
   the VPS with only `api_url` + `api_key` edited from defaults.
 
 See: `vps/README.md` § "CrowdSec bouncer (block banned IPs at the
-VPS edge)", main `README.md` § "Inbound from the edge VPS via
+VPS edge)", `docs/infrastructure.md` § "Inbound from the edge VPS via
 WireGuard" firewall table (row 3 = port 8080), `REBUILD.md` Phase
 11 alternate + Phase 18 checklist, `CLAUDE.md` § Log pipeline
 (bouncer section).
@@ -1327,7 +1327,7 @@ three but still nowhere near all of them.
 Use `oci-seccomp-bpf-hook`, a Podman-native OCI runtime hook that uses
 eBPF to trace every syscall a running container makes and emits the
 result as a JSON seccomp profile. crun in this environment is built
-with `+EBPF`, which the hook requires (see README, "Container
+with `+EBPF`, which the hook requires (see docs/deployment.md, "Container
 runtime").
 
 ```bash
@@ -1512,8 +1512,8 @@ Vaultwarden has no "email me on every login" setting, so the visibility has
 to come from the log + SIEM layer.
 
 Failed logins are already **blocked** by CrowdSec (bruteforce + user-enum
-scenarios), but CrowdSec doesn't feed Wazuh or Discord (see the README's
-Discord table, #crowdsec is "planned"), so today nobody **sees** them. A
+scenarios), but CrowdSec doesn't feed Wazuh or Discord (see the
+Discord table in docs/logging.md, #crowdsec is "planned"), so today nobody **sees** them. A
 failed second factor matters most: it means someone had the right
 password.
 
@@ -1813,8 +1813,9 @@ Things that move with it:
   plain nginx block on 7002 has no ModSecurity in front of it (same as
   7001), so they'd just stop matching anything; keep or drop them on
   purpose.
-- README sections: the exclusions table, the Admin Web UI access part,
-  the CrowdSec whitelist part.
+- Doc sections: the exclusions table (`docs/bunkerweb.md`), the Admin
+  Web UI access part (`docs/infrastructure.md`), the CrowdSec
+  whitelist part (`docs/crowdsec.md`).
 
 ### Not the plan: disabling the panel
 
