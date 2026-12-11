@@ -101,7 +101,7 @@ systemd-run --unit=netchange bash -c 'ifreload -a; sleep 120; ping -c 3 -W 2 9.9
 
 Check the result within the two minutes; the unit restores the backup when the check fails. The check pings an internet address, **not the gateway**: VLAN 20's block rule for private ranges also drops pings to 192.168.20.1, so a gateway ping fails on a working network (that made the first try roll back for nothing).
 
-**GUI certificate**: signed by the homelab root CA, made on TrueNAS with `generate_cert2.sh pve-home --ip 192.168.20.10 --ip <pve tailscale ip>` ([`../HTTPS Generator/`](../HTTPS%20Generator/)), uploaded in **pve-home > System > Certificates**. The host keeps its own Tailscale, so it's reachable by name from the admin devices too.
+**GUI certificate**: signed by the homelab root CA, made on TrueNAS with `generate_cert2.sh pve-home --ip 192.168.20.10 --ip <pve tailscale ip>` ([`../https-generator/`](../https-generator/)), uploaded in **pve-home > System > Certificates**. The host keeps its own Tailscale, so it's reachable by name from the admin devices too.
 
 ---
 
@@ -149,11 +149,11 @@ The hypervisor is never upgraded automatically: updates are done by hand in the 
 [`main.sh`](main.sh) runs every night and only **checks**, the same pattern and the same status line as the other hosts' nightly scripts:
 
 1. Waits for the apt/dpkg lock. Logs go to the local, world-readable `/srv/logs/system/`; the host mounts nothing.
-2. Logs `pveversion`, sets the `wazuh-agent` apt hold again if a remote agent upgrade dropped it, runs `apt-get update` and lists every package waiting for an upgrade. The report shows each one as `name installed -> new` (for example `krb5-locales 1.21.3-5+deb13u1 -> 1.21.3-5+deb13u2`), split over up to three Discord fields; anything past that is counted, the full list is in the log. **Held packages are not in that list**: the GUI upgrade skips them, so a newer `wazuh-agent` shows under "Held packages with an update" instead (the cue for [`UPGRADE.md`](../Vaultwarden/wazuh-home/UPGRADE.md)), like on the other hosts.
+2. Logs `pveversion`, sets the `wazuh-agent` apt hold again if a remote agent upgrade dropped it, runs `apt-get update` and lists every package waiting for an upgrade. The report shows each one as `name installed -> new` (for example `krb5-locales 1.21.3-5+deb13u1 -> 1.21.3-5+deb13u2`), split over up to three Discord fields; anything past that is counted, the full list is in the log. **Held packages are not in that list**: the GUI upgrade skips them, so a newer `wazuh-agent` shows under "Held packages with an update" instead (the cue for [`UPGRADE.md`](../wazuh/UPGRADE.md)), like on the other hosts.
 3. Says whether a reboot is pending: the newest installed `/boot/vmlinuz-*-pve` isn't the running kernel (an upgrade was done but not rebooted yet).
 4. Writes one JSON status line to `/var/log/maint-status.jsonl` with `role=pve` and `mode=check`, so the Discord report shows **updates waiting** instead of "upgraded". The host's Wazuh agent ships it to Discord (#maintenance of the Proxmox category).
 
-Logs: `/srv/logs/system/pve-apt-check-YYYY-MM-DD.log`, 30-day retention. TrueNAS pulls each day's log at 05:45 as the SFTP-only `fetcher` ([`../Vaultwarden/scripts/truenas_scripts/truenas-script.sh`](../Vaultwarden/scripts/truenas_scripts/truenas-script.sh), `PVE_*` block) into its own `pve/system` folder.
+Logs: `/srv/logs/system/pve-apt-check-YYYY-MM-DD.log`, 30-day retention. TrueNAS pulls each day's log at 05:45 as the SFTP-only `fetcher` ([`../truenas/truenas-script.sh`](../truenas/truenas-script.sh), `PVE_*` block) into its own `pve/system` folder.
 
 Install on the host (as root):
 
@@ -161,10 +161,10 @@ Install on the host (as root):
 mkdir -p /root/pve
 install -m 700 -o root -g root main.sh /root/pve/main.sh
 touch /var/log/maint-status.jsonl
-install -m 644 ../Vaultwarden/wazuh-home/maintenance/logrotate-maint-status /etc/logrotate.d/maint-status
+install -m 644 ../wazuh/maintenance/logrotate-maint-status /etc/logrotate.d/maint-status
 ```
 
-Then replace the cron line with the one in [`root_crontab.txt`](root_crontab.txt), and add the `<localfile>` from [`host-maint.localfile.xml`](../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml) to the Wazuh agent (below).
+Then replace the cron line with the one in [`root_crontab.txt`](root_crontab.txt), and add the `<localfile>` from [`host-maint.localfile.xml`](../wazuh/maintenance/host-maint.localfile.xml) to the Wazuh agent (below).
 
 ---
 
@@ -175,9 +175,9 @@ Agent `pve-home` (installed 2026-11-28, after the manager moved to its own VLAN)
 1. In the GUI shell (**pve-home > Shell**), run the install command from the Wazuh dashboard (*Agents > Deploy new agent*: Linux DEB amd64, the manager's address, the agent name). Install `lsb-release` first (`apt install lsb-release`): the agent's install script needs it and Proxmox doesn't ship it. If the first attempt failed half-way, `dpkg --purge wazuh-agent` before trying again.
 2. Keep the enrolment password out of the shell history: type it with `read -rsp` into a variable, or start the line with a space (`HISTCONTROL=ignoreboth`). Remove a line that slipped in with `history -d <n>`. If the agent is already installed, the password can also go into `/var/ossec/etc/authd.pass` (`640 root:wazuh`) for one restart; delete that file afterwards.
 3. Add the Wazuh apt repository (so the nightly check sees new agent versions), then `apt-mark hold wazuh-agent`.
-4. Append [`host-maint.localfile.xml`](../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml) to `/var/ossec/etc/ossec.conf`, `systemctl restart wazuh-agent`.
+4. Append [`host-maint.localfile.xml`](../wazuh/maintenance/host-maint.localfile.xml) to `/var/ossec/etc/ossec.conf`, `systemctl restart wazuh-agent`.
 
-OPNsense lets `PVE` reach wazuh-home on 1514 and 1515 (`Wazuh_Agent_Ports`). Check on wazuh-home: `/var/ossec/bin/agent_control -l` lists `pve-home` as Active. Upgrades come from the manager like for every agent ([`UPGRADE.md`](../Vaultwarden/wazuh-home/UPGRADE.md)).
+OPNsense lets `PVE` reach wazuh-home on 1514 and 1515 (`Wazuh_Agent_Ports`). Check on wazuh-home: `/var/ossec/bin/agent_control -l` lists `pve-home` as Active. Upgrades come from the manager like for every agent ([`UPGRADE.md`](../wazuh/UPGRADE.md)).
 
 ---
 
@@ -217,7 +217,7 @@ Like every other host since 2026-11-29: an sshd jail on the real port, its bans 
 apt install fail2ban rsyslog
 ```
 
-rsyslog is there for `/var/log/auth.log`, the file the jail reads (Proxmox only logs to the journal by default). `/etc/fail2ban/jail.local` = [`jail-pve.local`](jail-pve.local) (port 2222, 3 tries in 10 minutes, banned for 1 hour), then `systemctl enable fail2ban && systemctl restart fail2ban`. The Wazuh agent tails `/var/log/fail2ban.log` with the block from [`fail2ban-agent.localfile.xml`](../Vaultwarden/wazuh-home/fail2ban/fail2ban-agent.localfile.xml) appended to `/var/ossec/etc/ossec.conf`.
+rsyslog is there for `/var/log/auth.log`, the file the jail reads (Proxmox only logs to the journal by default). `/etc/fail2ban/jail.local` = [`jail-pve.local`](jail-pve.local) (port 2222, 3 tries in 10 minutes, banned for 1 hour), then `systemctl enable fail2ban && systemctl restart fail2ban`. The Wazuh agent tails `/var/log/fail2ban.log` with the block from [`fail2ban-agent.localfile.xml`](../wazuh/fail2ban/fail2ban-agent.localfile.xml) appended to `/var/ossec/etc/ossec.conf`.
 
 Checks: `fail2ban-client status sshd` lists `/var/log/auth.log`; `fail2ban-client set sshd banip 192.0.2.1` posts to #fail2ban and shows up in `nft list ruleset | grep f2b`; then `fail2ban-client set sshd unbanip 192.0.2.1`. Bans block the SSH port only, so a ban never takes the GUI or the VMs with it.
 

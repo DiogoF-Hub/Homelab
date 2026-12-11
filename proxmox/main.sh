@@ -220,7 +220,7 @@ if apt-get update; then
     done
 
     # 4. Held packages with a newer version waiting, e.g. "wazuh-agent → 4.14.12-1"
-    #    (the cue for wazuh-home/UPGRADE.md).
+    #    (the cue for wazuh/UPGRADE.md).
     for p in "${HELD[@]}"; do
         inst=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null) || continue
         cand=$(apt-cache policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2}')

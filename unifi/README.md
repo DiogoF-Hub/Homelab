@@ -84,7 +84,7 @@ Set before the APs arrived (2026-12-02), so adopting them is enough:
 | WiFi, Guest SSID | network Guest, WPA2/WPA3 (PMF optional, for any guest device), 2.4 + 5 GHz, Client Device Isolation |
 | WiFi, global | Channel Plan: 2.4 GHz only 1, 6, 11 (the rest excluded), 5 GHz 36-112 and 132-140: 116-128 excluded (weather radar, see [5 GHz channels and weather radar](#5-ghz-channels-and-weather-radar)), 144 and up not allowed in LU. Default WiFi Speeds Custom: 2.4 GHz 20 MHz, 5 GHz 80 MHz, 6 GHz 160 MHz; Extended 5 GHz Spectrum (DFS) on; Wireless Meshing off (both APs wired); UniFi Auto-Link off |
 | SafeOps | Channel AI Optimization on (2.4 + 5 GHz, nightly at 3 AM, picks the AP channels); Device Auto-Recovery on (heartbeat 1 min, silence threshold 15 min); Auto STP Edge off (the switches are third-party) |
-| CyberSecure > Traffic Logging | Activity Logging (Syslog) = SIEM Server `192.168.30.2:5140`, all categories: the activity log goes to Wazuh, important events to #unifi ([`../Vaultwarden/wazuh-home/unifi/`](../Vaultwarden/wazuh-home/unifi/README.md)) |
+| CyberSecure > Traffic Logging | Activity Logging (Syslog) = SIEM Server `192.168.30.2:5140`, all categories: the activity log goes to Wazuh, important events to #unifi ([`../wazuh/unifi/`](../wazuh/unifi/README.md)) |
 
 ### 5 GHz channels and weather radar
 
@@ -123,7 +123,7 @@ sudo journalctl -b -1 --no-pager | grep -i -E "timed out|SIGKILL"
 
 The web UI uses an **RSA** certificate from the Homelab Root CA: SAN `unifi-home`, `unifi-home.localdomain`, `192.168.20.11`, valid to 2029-03-04. It's uploaded in the UI, so UniFi manages it itself and it should survive updates.
 
-1. Make it on TrueNAS with [`../HTTPS Generator/generate_cert.sh`](../HTTPS%20Generator/generate_cert.sh) and `--key rsa`:
+1. Make it on TrueNAS with [`../https-generator/generate_cert.sh`](../https-generator/generate_cert.sh) and `--key rsa`:
 
    ```bash
    ./generate_cert.sh unifi-home --no-tailnet --ip 192.168.20.11 --key rsa
@@ -185,7 +185,7 @@ UFW: deny in, allow out; 2222 and 11443 from anywhere, 8080, 3478/udp and 10001/
 
 Agent `unifi-home` (4.14.11, the manager's version), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
 
-UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../Vaultwarden/wazuh-home/unifi/README.md`](../Vaultwarden/wazuh-home/unifi/README.md).
+UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../wazuh/unifi/README.md`](../wazuh/unifi/README.md).
 
 ## TrueNAS pull
 

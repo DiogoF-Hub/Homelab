@@ -231,7 +231,7 @@ maint_kv_set() {
 # maint_apt_snapshot: right after apt-get update, record what is about to
 # be upgraded (held packages left out, they're never upgraded here) and
 # which held packages have a newer version waiting (wazuh-agent, upgraded
-# by hand with wazuh-home/UPGRADE.md).
+# by hand with wazuh/UPGRADE.md).
 maint_apt_snapshot() {
     local held p inst cand
     mapfile -t held < <(apt-mark showhold 2>/dev/null)

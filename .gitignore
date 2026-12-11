@@ -10,19 +10,19 @@ temp_*.sh
 __pycache__/
 
 # Minecraft: secrets stay local, only the .example templates get committed
-Minecraft-Server/.env
-Minecraft-Server/velocity/forwarding.secret
-Minecraft-Server/velocity-lan/forwarding.secret
+minecraft-server/.env
+minecraft-server/velocity/forwarding.secret
+minecraft-server/velocity-lan/forwarding.secret
 
 # Minecraft: runtime data (world, libraries, mods, backups, logs)
-Minecraft-Server/data/
-Minecraft-Server/mods/
-Minecraft-Server/backups/
-Minecraft-Server/logs/
+minecraft-server/data/
+minecraft-server/mods/
+minecraft-server/backups/
+minecraft-server/logs/
 
 # Wazuh: real Discord webhook URLs stay on the manager, only the .example is committed
 discord-webhooks.json
 
 # Host secrets: only the .example templates get committed
-Vaultwarden/scripts/truenas_scripts/truenas-script.env
+truenas/truenas-script.env
 unifi/backup.env

@@ -401,7 +401,7 @@ real client IP of every probe against the Vault VM (below).
   `/var/ossec/etc/ossec.conf` (Wazuh merges blocks, so it stays
   self-contained and easy to remove), [`agent-localfile.xml`](agent-localfile.xml).
 - fail2ban's ban log too, with the shared
-  [`fail2ban-agent.localfile.xml`](../Vaultwarden/wazuh-home/fail2ban/fail2ban-agent.localfile.xml)
+  [`fail2ban-agent.localfile.xml`](../wazuh/fail2ban/fail2ban-agent.localfile.xml)
   block (since 2026-11-29): every SSH ban posts to #fail2ban.
 
 The `eve.json` block:
@@ -484,7 +484,7 @@ authentication:
   `sudo -u evebox evebox config users passwd admin`.
 - There is no session timeout setting: sessions last until logout.
 - TLS: a leaf certificate from the homelab's internal CA
-  ([`../HTTPS Generator/generate_cert.sh`](../HTTPS%20Generator/generate_cert.sh),
+  ([`../https-generator/generate_cert.sh`](../https-generator/generate_cert.sh),
   `generate_cert.sh nids-home --ip <management-ip> --ip <tailscale-ip>`), SANs
   for the name, `.localdomain`, the tailnet name and both IPs. Tailscale is
   gone now, so the certificate gets reissued without the tailnet name and IP
@@ -542,7 +542,7 @@ Same pattern as the other hosts' scripts:
    **#maintenance of the NIDS category** (webhook key `maintenance-nids`), with
    the Pi EEPROM field. The `nids` title, that field and the key are part of
    the normal
-   [`../Vaultwarden/wazuh-home/integrations/custom-discord.py`](../Vaultwarden/wazuh-home/integrations/custom-discord.py).
+   [`../wazuh/integrations/custom-discord.py`](../wazuh/integrations/custom-discord.py).
 
 `needrestart` checks x86 CPU microcode, meaningless on the Pi's ARM CPU, so
 `$nrconf{ucodehints} = 0;` in `/etc/needrestart/needrestart.conf` silences its
@@ -550,11 +550,11 @@ Same pattern as the other hosts' scripts:
 
 `wazuh-agent` is apt-held, so it's never upgraded here. A newer version shows
 in the report and is upgraded by hand with
-[`../Vaultwarden/wazuh-home/UPGRADE.md`](../Vaultwarden/wazuh-home/UPGRADE.md).
+[`../wazuh/UPGRADE.md`](../wazuh/UPGRADE.md).
 
 Logs: `/srv/logs/system/system-autoupdate-YYYY-MM-DD.log`, 30-day retention.
 TrueNAS pulls each day's log at 05:45 as the SFTP-only `fetcher`
-([`../Vaultwarden/scripts/truenas_scripts/truenas-script.sh`](../Vaultwarden/scripts/truenas_scripts/truenas-script.sh),
+([`../truenas/truenas-script.sh`](../truenas/truenas-script.sh),
 `NIDS_*` block) into its own `nids/system` folder.
 
 | File | Deployed to |
@@ -573,9 +573,9 @@ sudo touch /var/log/maint-status.jsonl
 ```
 
 Then add the `<localfile>` from
-[`../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml`](../Vaultwarden/wazuh-home/maintenance/host-maint.localfile.xml)
+[`../wazuh/maintenance/host-maint.localfile.xml`](../wazuh/maintenance/host-maint.localfile.xml)
 to `/var/ossec/etc/ossec.conf` and restart the agent, install
-[`../Vaultwarden/wazuh-home/maintenance/logrotate-maint-status`](../Vaultwarden/wazuh-home/maintenance/logrotate-maint-status)
+[`../wazuh/maintenance/logrotate-maint-status`](../wazuh/maintenance/logrotate-maint-status)
 as `/etc/logrotate.d/maint-status`, and put the cron line from
 `root_crontab.txt` in root's crontab. A script that root runs must never sit
 where a normal user can edit it.
