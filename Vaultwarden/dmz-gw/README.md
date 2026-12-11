@@ -85,8 +85,9 @@ Checks after a change: `sudo sshd -t`, then from a second terminal
 
 Same account as on the Vault VM and the VPS: created with `adduser`, removed
 from Debian 13's default `users` group (`sudo gpasswd -d fetcher users`),
-empty name field, `chage -l fetcher` shows "never". Its key (one per target,
-generated in Termius like the others, private half on TrueNAS) is in
+empty name field, `chage -l fetcher` shows "never", password locked (`passwd -l`).
+Its key (ECDSA P-521, one per target, generated in Termius like the others,
+private half on TrueNAS as `fetcher_dmzgw_ecdsa521`) is in
 `authorized_keys` with `from="<truenas-ip>",restrict`, see
 [`../REBUILD.md`](../REBUILD.md) Phase 9. TrueNAS pulls the nightly log with
 it over SFTP; a shell login is refused.
@@ -188,8 +189,7 @@ networking, `pcup` / `pcdown` from that folder. The password comes from
 never in the repo). Pi-hole data: `/home/poduser/dmzgw/pihole/etc-pihole/`.
 
 Same two-container layout as the LAN Pi-hole ([`../../PiHole/docker-compose.yml`](../../PiHole/docker-compose.yml)),
-with dnsproxy forwarding over DoH to Quad9, like the live LAN Pi-hole (the
-repo's LAN compose is a public template with Cloudflare Family). Differences: the Vault VM's own name as the only local record,
+with dnsproxy forwarding over DoH to Quad9, like the LAN Pi-hole. Differences: the Vault VM's own name as the only local record,
 no SafeSearch / iCloud / Tailscale settings (one client, no browsing, no
 Tailscale), NTP off, no `SYS_TIME` / `SYS_NICE` (useless rootless), images
 fully qualified (`docker.io/...`). Pi-hole's default rate limit stays on.

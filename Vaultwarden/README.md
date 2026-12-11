@@ -33,7 +33,7 @@ Everything here is public for transparency and to help others learn, but you **m
 ```
 vaultwarden/
 ├── .env.template                              # Template showing which vars to set
-├── DECRYPT.txt                                # Decryption instructions (also bundled with every backup)
+├── RESTORE.md                                 # Trusted restore runbook (verify, decrypt, extract); a copy lives with the keys
 ├── README.md                                  # This documentation
 ├── ideas.md                                   # Numbered list of pending hardening / improvement ideas
 │
@@ -419,7 +419,7 @@ Post-pull verification commands (BunkerWeb version, CRS version, and proof that 
 |---------|---------------|--------------|
 | **ACME** | `AUTO_LETS_ENCRYPT: yes`, `LETS_ENCRYPT_CHALLENGE: dns` (or `http`), `LETS_ENCRYPT_DNS_PROVIDER: cloudflare` | Issues + renews Let's Encrypt certs. DNS-01 in `cf-tunnel` and `public-dns01`; HTTP-01 in `public-http01`. |
 | **Reverse proxy** | `USE_REVERSE_PROXY: yes`, `REVERSE_PROXY_HOST: http://vaultwarden:8080`, `REVERSE_PROXY_WS: yes` | Proxies all traffic to Vaultwarden. WS support is required for `/notifications/hub`. |
-| **TLS hardening** | `SSL_PROTOCOLS: TLSv1.2 TLSv1.3`, `SSL_CIPHERS_LEVEL: modern`, `SSL_CIPHERS_CUSTOM` | TLS 1.2 + 1.3; TLS 1.2 limited to three ECDSA AEAD suites in server order, AES-256 first (`SSL_CIPHERS_CUSTOM` overrides the level preset for 1.2; ECDSA-only matches the Let's Encrypt EC cert, an RSA cert would need the ECDHE-RSA suites added); TLS 1.3 suites untouched; PQC hybrid key exchange (`SSL_ECDH_CURVE` defaults to `auto`, which selects X25519MLKEM768 on OpenSSL 3.5+). SSL Labs A+. |
+| **TLS hardening** | `SSL_PROTOCOLS: TLSv1.3`, `SSL_CIPHERS_LEVEL: modern` | TLS 1.3 only (since 2026-12-08; TLS 1.2 had no post-quantum key exchange, so it was dropped, along with the `SSL_CIPHERS_CUSTOM` TLS 1.2 suite order); PQC hybrid key exchange (`SSL_ECDH_CURVE` defaults to `auto`, which selects X25519MLKEM768 on OpenSSL 3.5+). SSL Labs: **A** since this change (re-scan 2026-12-08), down from A+ with TLS 1.2 on; dropping TLS 1.2 was the only change. Kept on purpose: post-quantum key exchange for every client matters more than the grade, all the more after the Dec 2026 NSA post-quantum advisory. |
 | **Real client IP** | `USE_REAL_IP: yes`, `REAL_IP_HEADER: CF-Connecting-IP`, `REAL_IP_FROM: 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16` | `cf-tunnel` only: trusts Cloudflare's `CF-Connecting-IP` from the `cloudflared` hop. The two `public-*` flavors don't set this; BunkerWeb sees the real socket IP and forwards as `X-Forwarded-For`. |
 | **Country blacklist** | `BLACKLIST_COUNTRY: CN RU KP IR SY CU VE BY` | Geo-blocks at the proxy. |
 | **UA blacklist** | `BLACKLIST_USER_AGENT: python-requests python-urllib python-httpx httpx wget go-http-client libwww-perl masscan` (plus BW's own auto-fetched list) | Blocks scripted clients and known bad UAs. |
@@ -775,7 +775,7 @@ Repo-side, the scripts are split by lifecycle and target user. On the VM, **`roo
 | Script | Purpose |
 |--------|---------|
 | **`main.sh`** | Orchestrator. The **only script cron invokes**. Acquires a flock to prevent overlapping runs, then calls each phase in order and narrates failures with `explain_exit_code`. Final `STATUS:` line summarises what succeeded. Also emits a machine-readable JSON `run` summary (rolled up from each phase's status line via `emit_run_summary`, needs `jq`; falls back to overall-status-only without it) **before** the reboot, which the Wazuh agent ships to the manager → a nightly #maintenance Discord report (green OK, or an @ on degraded/fail and whenever a container image was updated, listing old → new versions). |
-| **`backup.sh`** | (1) Stops containers via `podman-compose down` (sqlite must be at rest before tar) → (2) `tar /srv/vw-data` → (3) age-encrypt with the recipient public key → (4) minisign-sign the encrypted archive → (5) bundles encrypted archive + age binaries (Linux+Windows) + minisign binaries (Linux+Windows) + manifest + DECRYPT.txt → (6) cleans intermediates → (7) 30-day retention. **Failure aborts the whole orchestrator run**, no point updating a host whose data couldn't be captured. Exit codes 10–14. |
+| **`backup.sh`** | (1) Stops containers via `podman-compose down` (sqlite must be at rest before tar) → (2) `tar /srv/vw-data` → (3) age-encrypt with the recipient public key → (4) minisign-sign the encrypted archive → (5) bundles encrypted archive + age binaries (Linux+Windows) + minisign binaries (Linux+Windows) + manifest (no instructions: restores follow [`RESTORE.md`](RESTORE.md)) → (6) cleans intermediates → (7) 30-day retention. **Failure aborts the whole orchestrator run**, no point updating a host whose data couldn't be captured. Exit codes 10–14. |
 | **`docker-update.sh`** | Per-service podman image pulls with 3× retry, removes obsolete image IDs. Pull failures are logged but **non-fatal** (exit 0 so orchestrator continues). Exit code 20 only on compose-dir / stop-containers failure. |
 | **`system-update.sh`** | `apt-get update / upgrade / dist-upgrade / autoremove`, ensures `unattended-upgrades` is installed + enabled, preserves `sshd_config` via `UCF_FORCE_CONFFOLD=1` on openssh-server upgrades (unattended reconfig could lock us out of the VM), and runs every upgrade with `--force-confdef --force-confold` so a locally edited config file is kept instead of stalling on dpkg's keep-or-replace prompt (the package's new version lands as `<file>.dpkg-dist`). Skips held packages and reports a newer `wazuh-agent` in the nightly report instead of installing it. Failures log-and-continue. Exit codes 30–33. |
 | **`reboot.sh`** | **Always reboots** after safety gates pass (containers stopped + apt/dpkg lock free). The Debian `/var/run/reboot-required` flag misses reasons like "container image was updated", so the cycle unconditionally reboots instead. Exit code 40 if a safety gate blocks the reboot. |
@@ -788,7 +788,7 @@ Repo-side, the scripts are split by lifecycle and target user. On the VM, **`roo
 | **`setup-age.sh`** | Pins [age](https://github.com/FiloSottile/age) binaries (Linux + Windows) from GitHub releases into `/srv/tools/age/<version>/`. `lib.sh` references the pinned path via `AGE_VERSION`. After running, bump the constant to activate. |
 | **`setup-minisign.sh`** | Mirror of `setup-age.sh` for [minisign](https://github.com/jedisct1/minisign). Pins binaries into `/srv/tools/minisign/<version>/`. `lib.sh` references via `MINISIGN_VERSION`. |
 
-**Note:** neither `age` nor `minisign` is added to `PATH`, callers must use the full `${AGE_BINARY}` / `${MINISIGN_BINARY}` paths (which `lib.sh` builds from `AGE_VERSION` / `MINISIGN_VERSION`). All scripts in `root_scripts/` already do this; humans running either tool by hand need to remember (e.g., `/srv/tools/age/v1.3.1/age -d ...`, `/srv/tools/minisign/0.12/minisign -V ...`).
+**Note:** neither `age` nor `minisign` is added to `PATH`, callers must use the full `${AGE_BINARY}` / `${MINISIGN_BINARY}` paths (which `lib.sh` builds from `AGE_VERSION` / `MINISIGN_VERSION`). All scripts in `root_scripts/` already do this; humans running either tool by hand need to remember (e.g., `/srv/tools/age/v1.4.0/age -d ...`, `/srv/tools/minisign/2.0.1/minisign -V ...`).
 
 Upstream signature verification of these downloads is **not yet implemented**, see `ideas.md` #8 for the planned approach (`gh attestation verify` is the leaning option).
 
@@ -813,8 +813,8 @@ Upstream signature verification of these downloads is **not yet implemented**, s
 **Why a dedicated `fetcher` user on the VM (and not just root):** the scp source is a purpose-built unprivileged account called `fetcher`. The backup bundle directory (`/srv/backups/`) and the four phase-log directories (`/srv/logs/{main,backup,docker,system}/`) have their ownership / group set so `fetcher` can read exactly those paths, nothing else on the VM is reachable to that user. Credential hardening mirrors the [`poduser`](#-container-startup-and-podman-user-configuration) pattern:
 
 - **Not in the `sudo` group**, even with the SSH key, `fetcher` cannot escalate. No root-level commands, no service control, no package install.
-- **SSH key auth only, passwords disabled at the daemon level.** `sshd_config` enforces `PasswordAuthentication no` globally, so the fact that `fetcher` happens to have a password set in `/etc/shadow` is irrelevant for SSH (no password prompt is ever offered). `fetcher` is also explicitly listed under `AllowUsers` in sshd, so the daemon doesn't reject the connection on principle. The matching private key (`/root/.ssh/fetcher_automation`) lives on TrueNAS, root-readable only.
-- **The key only works from TrueNAS, and only for file copies.** Its `authorized_keys` line is `from="<truenas_ip>",restrict ssh-ed25519 <key> ...`: `from=` refuses the key from any other source address, `restrict` turns off port / agent / X11 forwarding, the PTY and `~/.ssh/rc` for it.
+- **SSH key auth only, passwords disabled at the daemon level.** `sshd_config` enforces `PasswordAuthentication no` globally, and `fetcher`'s password is locked anyway (`passwd -l`, since 2026-12-10; key logins still work because with `UsePAM yes` sshd leaves the lock check to PAM, which only checks expiry). `fetcher` is also explicitly listed under `AllowUsers` in sshd, so the daemon doesn't reject the connection on principle. The matching private key (`/root/.ssh/fetcher_vault_ecdsa521`, ECDSA P-521 since 2026-12-10) lives on TrueNAS, root-readable only.
+- **The key only works from TrueNAS, and only for file copies.** Its `authorized_keys` line is `from="<truenas_ip>",restrict ecdsa-sha2-nistp521 <key> ...`: `from=` refuses the key from any other source address, `restrict` turns off port / agent / X11 forwarding, the PTY and `~/.ssh/rc` for it.
 - **SFTP only, no shell.** The very end of `/etc/ssh/sshd_config` has `Match User fetcher` with `ForceCommand internal-sftp` (+ `AllowTcpForwarding no`, `X11Forwarding no`), so whatever the client asks for, sshd runs its built-in SFTP server. A shell login gets "This service allows sftp connections only." and is closed. Full block in [REBUILD.md](REBUILD.md) Phase 2.
 - **`scp` keeps working because it runs over SFTP.** OpenSSH 9.0+ `scp` uses the SFTP protocol by default, which is exactly what `internal-sftp` serves; `truenas-script.sh` uses plain `scp` for that reason. **Never add `-O`** to those scp calls: `-O` switches back to the legacy scp protocol, which runs `scp` as a remote command, and the ForceCommand refuses that.
 - **Read-only on the data it serves**, `fetcher` can read `/srv/backups/` and `/srv/logs/`, but cannot write to them, modify them, or reach `/srv/vw-data/`, `/srv/vw-logs/`, the compose files, or anything under `/root/`.
@@ -1193,8 +1193,8 @@ Every Linux host in the homelab runs a Wazuh agent (all on the same version, all
 |----|-------------|--------------------------|
 | Vaultwarden VM | Installed, enrolled, **custom localfiles + sidecar** | `modsec-tail.py` sidecar (dedicated `modsectail` user) flattens BunkerWeb's `modsec_audit.log` (plus the `[ACCESS] denied` lines of `error.log`) to `/var/log/modsec-events/events.log`; agent ships it; manager rules 100300-100305 tier by CRS anomaly score (`band=high` → #modsec Discord). Plus the nightly `main.sh` JSON status log (`/srv/logs/status/*.jsonl`, single-file localfile) → manager rules 100500-100502 → #maintenance Discord. Still stock for `vw-logs/` / `bw-logs/` and FIM (see [ideas.md](ideas.md) #7). |
 | dmz-gw (agent `dmzgw-home`) | Installed, enrolled, **custom localfiles + sidecar daemon + installer-auto-discovered localfile** | DNS: `pihole-ftl-tail.py` daemon polls Pi-hole's FTL SQLite DB and emits structured JSON events to `/var/log/vault-dns/events.log`; agent ships those ([`dmz-gw/agent-localfile.xml`](dmz-gw/agent-localfile.xml)); manager rules 100250-100253 produce per-query alerts (resolved L3, Pi-hole-policy block L6, upstream no-answer L4) using the built-in JSON decoder. Squid: the agent installer auto-detected Squid (installed first) and added the `/var/log/squid/access.log` localfile itself; Wazuh's built-in squid decoder handles it, `action=TCP_DENIED` → #squid Discord. Plus its nightly status line ([`dmz-gw/host-maint.localfile.xml`](dmz-gw/host-maint.localfile.xml)) → #maintenance of the dmz-gw category. |
-| LAN Pi-hole VM (agent `pihole-home`), `nids-home`, the Proxmox host (`pve-home`), the edge VPS (`vault-deb13-fsn1`), and `wazuh-home` itself (the manager reads its own file) | Installed, enrolled | Each host's nightly status line (`/var/log/maint-status.jsonl`) → rules 100510-100512 → #maintenance of its Discord category. `nids-home` also ships Suricata's `eve.json` ([`../nids/agent-localfile.xml`](../nids/agent-localfile.xml)). The LAN Pi-hole no longer carries anything of the Vault VM's since the dmz-gw cutover. |
-| Every host (Vault VM, dmz-gw, LAN Pi-hole VM, `wazuh-home`, `nids-home`, the Proxmox host, the edge VPS) | fail2ban localfile ([`wazuh-home/fail2ban/fail2ban-agent.localfile.xml`](wazuh-home/fail2ban/fail2ban-agent.localfile.xml)) | Each runs an sshd jail on its real SSH port and tails `/var/log/fail2ban.log`; manager `fail2ban-file` decoder + rule 100401 fire on a ban (→ #fail2ban Discord, the Agent field says which host). |
+| LAN Pi-hole VM (agent `pihole-home`), `nids-home`, the Proxmox host (`pve-home`), the UniFi controller (`unifi-home`), the edge VPS (`vault-deb13-fsn1`), and `wazuh-home` itself (the manager reads its own file) | Installed, enrolled | Each host's nightly status line (`/var/log/maint-status.jsonl`) → rules 100510-100512 → #maintenance of its Discord category. `nids-home` also ships Suricata's `eve.json` ([`../nids/agent-localfile.xml`](../nids/agent-localfile.xml)). The LAN Pi-hole no longer carries anything of the Vault VM's since the dmz-gw cutover. |
+| Every host (Vault VM, dmz-gw, LAN Pi-hole VM, `wazuh-home`, `nids-home`, the Proxmox host, the UniFi controller, the edge VPS) | fail2ban localfile ([`wazuh-home/fail2ban/fail2ban-agent.localfile.xml`](wazuh-home/fail2ban/fail2ban-agent.localfile.xml)) | Each runs an sshd jail on its real SSH port and tails `/var/log/fail2ban.log`; manager `fail2ban-file` decoder + rule 100401 fire on a ban (→ #fail2ban Discord, the Agent field says which host). |
 | OPNsense (no agent) | Syslog to `wazuh-home` | `filterlog` over UDP 514 to rsyslog on `wazuh-home`, which keeps only the lines with the Vault VM as source or destination (`/var/log/opnsense/vault-filter.log`) and drops the rest; the manager tails that file, built-in pf decoder + rule 87701, rules 100700-100701 (→ #firewall Discord). Config in [`wazuh-home/opnsense/`](./wazuh-home/opnsense/). |
 
 The Wazuh apt repo (`packages.wazuh.com`) is configured on each VM, but **`wazuh-agent` is held** (`apt-mark hold wazuh-agent`; on `wazuh-home` the same goes for `wazuh-manager`, `wazuh-indexer`, `wazuh-dashboard` and `filebeat`), so the nightly updates never install a new agent by themselves. A remote (WPK) agent upgrade from the manager installs the package with `dpkg` and drops that hold, so every host's nightly script sets it again before `apt-get update` (and logs it). Two reasons: an agent must never be newer than the manager (the manager rejects it), and an unattended agent upgrade once stalled on a config-file prompt and took every agent down at once. Instead, the nightly scripts compare the installed and available versions and each #maintenance report shows **"wazuh-agent → x.y.z"** when a new one is out. All agents run the same version from the same repo, so the Vault VM's notice alone already covers every VM. `packages.wazuh.com` stays on the Vault VM's Squid allowlist (`dmz-gw/squid/vault_domains_allow_proxy.txt`) so the check (and the manual upgrade) works.
@@ -1221,6 +1221,7 @@ One `custom-discord` integrator on the manager posts every notification, one Dis
 | dmz-gw → #maintenance | every night, dmz-gw's update run: gravity, Podman images (🔵 when one was updated), apt, the Squid checks, reboot or containers restarted | only on degraded / failed or updated images | dmz-gw `main.sh` → 100511 / 100512 |
 | NIDS → #maintenance | every night, the Suricata sensor's update run: apt, reboot | only on degraded / failed | nids-home `main.sh` → 100511 / 100512 |
 | PVE → #maintenance | every night, the Proxmox host's **check** (no upgrade): which packages wait for a manual upgrade in the GUI, and whether a new kernel needs a reboot | only on degraded / failed | Proxmox `main.sh` → 100511 / 100512 |
+| UniFi → #maintenance | every night, the UniFi controller's update run: apt, reboot, controller check, UniFi versions (+ `old → new` after an automatic UniFi update) | on degraded / failed and on a UniFi update | unifi-home `main.sh` → 100511 / 100512 |
 | General → #config-files | an upgrade kept a locally edited config file and saved the new default as `.dpkg-dist` (any VM) | yes | every agent's `dpkg.log` → 100601 |
 | General → #agents | a Wazuh agent has had no contact with the manager for 15 min (VM down or hung, agent stopped, network cut). The clean stop/start of a normal reboot isn't posted. | yes | built-in rule 504 |
 
@@ -1417,6 +1418,7 @@ Periodically auditing the VM with [Lynis](https://cisofy.com/lynis/) and trackin
 * Docker daemon removed entirely (was leftover from earlier debugging; on Debian 13's podman 5.x, `podman-compose config --services` produces clean output so docker is no longer needed for compose parsing)
 * SSH already hardened in `sshd_config`: `AllowUsers` restriction, tightened `MaxAuthTries`, `ClientAliveInterval` / `ClientAliveCountMax` for stale-session timeout, `LoginGraceTime`, `PermitRootLogin`, `X11Forwarding off`, `PrintLastLog yes` (Lynis SSH-7408), etc. Everything lives in the one main file; the `Include` of `sshd_config.d/` stays commented on purpose. Full reference copy in [REBUILD.md](REBUILD.md) (port left as a placeholder); the file exactly as deployed: [`host-hardening/sshd_config-vault`](host-hardening/sshd_config-vault). Every SSH key in this setup is ED25519: admin logins and the TrueNAS fetch keys alike.
 * SSH, CIS items from the Wazuh SCA scan (2026-11-19): `UsePAM yes` (was `no`: PAM's session modules, so `libpam-tmpdir` and the logind session, now apply to SSH logins; adds no login method since password and keyboard-interactive auth stay off), `DisableForwarding yes`, `MACs` limited to SHA-2, `MaxStartups 10:30:60`. Backup of the pre-change file at `/root/sshd_config.bak`. The edge VPS got the same SSH lines, sudo files and `/dev/shm` line the same day, by hand (no Wazuh agent there), see [`vps/README.md` § SSH hardening](vps/README.md#ssh-hardening).
+* SSH, post-quantum (2026-12-10): key exchange limited to ML-KEM / sntrup761, a P-384 host key as the only one offered, ECDSA P-521 login keys only (admin and fetcher), same as every host: see the root README, *SSH on every host*.
 * sudo, same scan: `/etc/sudoers.d/50-hardening` ([`host-hardening/sudoers-hardening`](host-hardening/sudoers-hardening), mode 0440) gives sudo its own log, `/var/log/sudo.log` (who, terminal, directory, target user, exact command, failed attempts too), and cuts the password cache to 5 minutes per terminal (default 15). Rotated monthly, 12 kept, by `/etc/logrotate.d/sudo-log` ([`host-hardening/logrotate-sudo-log`](host-hardening/logrotate-sudo-log)). Never edit sudoers.d in place: write to `/tmp`, `sudo visudo -cf` it, then `sudo install -m 0440` it, since a syntax error there breaks sudo for everyone.
 * `/dev/shm` mounted `noexec` (plus the existing `nosuid,nodev`) via an `/etc/fstab` line, `tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0`. Shared memory is world-writable and a common place for malware to drop and run a binary; now nothing there can be executed. Containers have their own `/dev/shm`. Check: `findmnt -kn /dev/shm` shows `noexec`.
 * Left alone from that scan on purpose: `su` restriction, `ENCRYPT_METHOD` in `login.defs` and `nullok` removal. Each means editing a package-owned file, and `system-update.sh` holds back packages whose config files were edited, so it would quietly stop `util-linux` / `login` / PAM updates. Debian already hashes with yescrypt, no account has an empty password, and `su` isn't used (sudo is). Also accepted: separate partitions, bootloader password, chrony (timesyncd passes), journal-remote and AIDE (Wazuh ships logs and does FIM), password aging (SSH is key-only). Host firewall and auditd are possible later projects.
@@ -1560,7 +1562,7 @@ Password managers are high-value targets. These headers provide defense-in-depth
 
 These are CF dashboard settings that only have an effect when Cloudflare is the active edge (orange cloud / Cloudflare Tunnel). Documented here so the [`docker-compose.cf-tunnel.yml`](#-three-compose-flavors) reference flavor in the repo has a complete edge-side companion. Skip this whole sub-list unless you're running cf-tunnel:
 
-* TLS **1.3 enforced** as the minimum version (CF edge setting; today BunkerWeb at home sets `SSL_PROTOCOLS: TLSv1.2 TLSv1.3` instead, keeping TLS 1.2 enabled alongside 1.3 with the modern AEAD-only cipher level)
+* TLS **1.3 enforced** as the minimum version (CF edge setting; today BunkerWeb at home enforces the same, `SSL_PROTOCOLS: TLSv1.3`)
 * **Automatic HTTP → HTTPS redirection** (CF edge; today the redirect is served by BunkerWeb at home, see the `public-dns01` flavor's port-80 mapping)
 * **HSTS at CF edge** (max-age 12 months, include subdomains, preload). Today HSTS is set by BunkerWeb instead (same effective header reaching the browser)
 * **Full (strict) SSL/TLS** for CF-to-origin connection ([Cloudflare docs](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)). Irrelevant when CF is grey-cloud since CF doesn't make an origin connection
@@ -1614,7 +1616,7 @@ Either way, Vaultwarden logs the actual visitor IP, which is what the CrowdSec p
 
 ## 💾 Backup and Redundancy
 
-Backups are encrypted using [age](https://github.com/FiloSottile/age) (modern public-key encryption) and signed using [minisign](https://jedisct1.github.io/minisign/) (Ed25519 signatures). The pair was chosen because:
+Backups are encrypted using [age](https://github.com/FiloSottile/age) (modern public-key encryption) and signed using [minisign](https://jedisct1.github.io/minisign/). Both are post-quantum since 2026-12-10: age with a hybrid ML-KEM-768 recipient (`age1pq1...`, age v1.4.0) and minisign with an SLH-DSA key (minisign 2.0.1, signatures in `.minisig2`), after the December 2026 NSA post-quantum advisory and age's own warning that the old X25519 keys are no longer adequate ("harvest now, decrypt later": a backup copied today could be decrypted by a future quantum computer). See **Key rotation 2026-12-10** below for the older bundles. The pair was chosen because:
 
 * age replaces the previous OpenSSL-based hybrid encryption, system updates can silently change OpenSSL behavior and defaults, making old backups difficult to decrypt
 * minisign was added so a stolen / corrupted backup at the storage layer (TrueNAS / Hetzner) is detectable at restore time, encryption alone proves "an attacker can't read it", not "an attacker hasn't replaced it"
@@ -1623,7 +1625,7 @@ The backup system is designed to be **reproducible**, **self-contained**, **futu
 
 ### **Design Principles**
 
-* **Self-contained bundles**: Every bundle includes the exact age + minisign binaries (Linux + Windows) used for encryption / signing, a manifest with checksums, and decryption instructions. You only need the private key to decrypt and the public minisign key to verify.
+* **Self-contained bundles**: Every bundle includes the exact age + minisign binaries (Linux + Windows) used for encryption / signing, and a manifest with checksums. You only need the private key to decrypt and the public minisign key to verify. **No instructions inside** (since 2026-12-11): whoever can change a bundle could change its instructions too, so restores follow [`RESTORE.md`](RESTORE.md), kept in the repo and with the keys.
 * **Public key NOT bundled**: The minisign public key is **deliberately excluded** from each bundle, verifying a signature against a pubkey extracted from the same bundle proves nothing. Verifiers must use an externally-stored, trusted copy. The manifest records the pubkey *string* as a lookup hint for key-rotation scenarios.
 * **Pinned binaries**: age and minisign are not installed via `apt`. Specific versions are downloaded from GitHub releases and stored at `/srv/tools/{age,minisign}/<version>/`. System updates cannot silently change the encryption / signing tools.
 * **Version control**: Old binaries are never removed. `lib.sh` references specific `AGE_VERSION` and `MINISIGN_VERSION` constants that you update manually after running the corresponding `setup-*.sh`.
@@ -1637,23 +1639,22 @@ Each daily backup produces a self-contained bundle (on the VM as below; TrueNAS 
 ```
 vaultwarden-backup-bundle-YYYY-MM-DD.tar.gz
 ├── vw-data-backup-YYYY-MM-DD.tar.gz.age            # age-encrypted backup archive
-├── vw-data-backup-YYYY-MM-DD.tar.gz.age.minisig    # minisign signature
+├── vw-data-backup-YYYY-MM-DD.tar.gz.age.minisig2   # minisign SLH-DSA signature (.minisig = Ed25519, before 2026-12-10)
 ├── age                                              # age binary (Linux amd64)
 ├── age.exe                                          # age binary (Windows amd64)
 ├── minisign                                         # minisign binary (Linux amd64)
 ├── minisign.exe                                     # minisign binary (Windows amd64)
-├── manifest-YYYY-MM-DD.txt                          # checksums + metadata
-└── DECRYPT.txt                                      # step-by-step decryption + verification instructions
+└── manifest-YYYY-MM-DD.txt                          # checksums + metadata (information only)
 ```
 
 The manifest records:
 * `timestamp`, backup creation time (UTC)
-* `age_version`, pinned age version used (e.g., `v1.3.1`)
+* `age_version`, pinned age version used (e.g., `v1.4.0`)
 * `archive_sha256`, SHA-256 of the encrypted archive
 * `age_binary_sha256` / `age_binary_win_sha256`, SHA-256 of the included age binaries
-* `recipient_public_key`, the full `age1...` recipient pubkey
+* `recipient_public_key`, the full recipient pubkey (`age1pq1...` since 2026-12-10, `age1...` before)
 * `minisign_version`, pinned minisign version used
-* `signature_sha256`, SHA-256 of the `.minisig` file
+* `signature_sha256`, SHA-256 of the signature file (`.minisig2`, `.minisig` before 2026-12-10)
 * `minisign_binary_sha256` / `minisign_binary_win_sha256`, SHA-256 of the included minisign binaries
 * `minisign_pubkey`, the minisign pubkey (RW...) for cross-reference (NOT for verification, see "Design Principles")
 
@@ -1671,16 +1672,22 @@ The manifest records:
 * **age private key lost** → no recovery. The backups are unrecoverable. (This is the core of the threat model: the private key MUST live somewhere off-site and survive the loss of the VM, TrueNAS, AND Hetzner simultaneously. A USB stick in a drawer is the standard answer.)
 * **minisign private key (on the VM) lost** → existing backups still verify with the pubkey. New backups can't be signed until you generate a new keypair and update the verifier copy. Old backups remain trustworthy.
 
+### **Key rotation 2026-12-10 (post-quantum)**
+
+* **What changed**: age v1.3.2 → v1.4.0 with a new post-quantum key pair (identity `AGE-SECRET-KEY-PQ-1...`, made on a separate machine, recipient `age1pq1...` in `age-recipient.txt`), minisign 0.12 → 2.0.1 with a new SLH-DSA key pair in `minisign.key` / `minisign.pub` (same file names on the VM, so nothing else had to change; signatures now `.minisig2`).
+* **Older bundles** (before 2026-12-10) still need the old X25519 identity and the old Ed25519 public key. Keep both offline until the last old bundle is gone (90 days on TrueNAS and the Storage Box). The manifest's `recipient_public_key=` / `minisign_pubkey=` lines say which keys a bundle needs.
+* **Check**: `lib.sh` warns in the backup log when `age-recipient.txt` isn't post-quantum (`age1pq1...`).
+
 ---
 
 ### 🔑 **Age Key Pair Generation**
 
-The age key pair must be generated on a **separate machine** (not the Vaultwarden VM). The private key should **never** be on the backup server.
+The age key pair must be generated on a **separate machine** (not the Vaultwarden VM). The private key should **never** be on the backup server. Use age **v1.4.0 or newer**: from that version `age-keygen` makes a post-quantum key pair by default (identity `AGE-SECRET-KEY-PQ-1...`, recipient `age1pq1...`; on v1.3.x add `-pq`).
 
 1. Download age for your OS from [GitHub releases](https://github.com/FiloSottile/age/releases):
-   * **Windows**: `age-v1.3.1-windows-amd64.zip`
-   * **macOS**: `age-v1.3.1-darwin-amd64.tar.gz` (or `darwin-arm64` for Apple Silicon)
-   * **Linux**: `age-v1.3.1-linux-amd64.tar.gz`
+   * **Windows**: `age-v1.4.0-windows-amd64.zip`
+   * **macOS**: `age-v1.4.0-darwin-amd64.tar.gz` (or `darwin-arm64` for Apple Silicon)
+   * **Linux**: `age-v1.4.0-linux-amd64.tar.gz`
 
 2. Extract and open a terminal in the extracted directory
 
@@ -1696,9 +1703,9 @@ The age key pair must be generated on a **separate machine** (not the Vaultwarde
    ./age-keygen -o identity.txt
    ```
 
-   This prints the public key (starting with `age1...`) and saves the full key pair to `identity.txt`.
+   This prints the public key (starting with `age1pq1...`, a long line) and saves the full key pair to `identity.txt`. `age-keygen -y identity.txt` prints the public key again later.
 
-4. Copy **only the public key line** (`age1...`) into a file called `age-recipient.txt`
+4. Copy **only the public key line** (`age1pq1...`) into a file called `age-recipient.txt`
 
 5. Transfer `age-recipient.txt` to the Vaultwarden VM, into `${ROOT_VAULT_DIR}` (which is `/root/vault/`):
    ```
@@ -1715,7 +1722,15 @@ The age key pair must be generated on a **separate machine** (not the Vaultwarde
 
 Unlike the age key pair, the minisign **private** key must live ON the Vaultwarden VM (so `backup.sh` can sign each bundle unattended). The **public** key should be distributed to every verifier host (workstation, TrueNAS, restore-test machine).
 
-Procedure:
+**Since 2026-12-10 (SLH-DSA, minisign 2.0.1)** the key pair is made on the VM itself with the pinned binary, so the private key never travels; losing it only means a new key pair (see the failure modes above). minisign 2.x makes an SLH-DSA pair by default (`-E` would make an Ed25519 one):
+
+```bash
+sudo /srv/tools/minisign/2.0.1/minisign -G -W -p /root/vault/minisign.pub -s /root/vault/minisign.key
+sudo chmod 600 /root/vault/minisign.key
+sudo cat /root/vault/minisign.pub
+```
+
+Copy the printed public key to every verifier as the trusted copy (it's not secret). The original procedure below (made on a separate machine, Ed25519, minisign 0.12) still works for an Ed25519 pair:
 
 1. On a clean machine (Windows / macOS / Linux), download minisign for your OS from [GitHub releases](https://github.com/jedisct1/minisign/releases) and extract to a folder NOT in any cloud-synced directory (USB stick is best).
 
@@ -1757,7 +1772,7 @@ This script downloads and pins age binaries (Linux + Windows) from GitHub releas
 sudo /root/vault/setups_scripts/setup-age.sh
 
 # Download a specific version
-sudo /root/vault/setups_scripts/setup-age.sh v1.3.1
+sudo /root/vault/setups_scripts/setup-age.sh v1.4.0
 ```
 
 If no version is specified, the script queries the [GitHub API](https://api.github.com/repos/FiloSottile/age/releases/latest) to determine the latest release automatically.
@@ -1774,11 +1789,11 @@ If no version is specified, the script queries the [GitHub API](https://api.gith
 
 #### **Directory Layout**
 
-After running `./setup-age.sh v1.3.1`:
+After running `./setup-age.sh v1.4.0`:
 
 ```
 /srv/tools/age/
-└── v1.3.1/
+└── v1.4.0/
     ├── age                        # Linux amd64 binary
     ├── age.sha256
     ├── age-keygen
@@ -1796,7 +1811,7 @@ Multiple versions can coexist side by side, old versions are kept in place so pr
 The script only downloads, it does **not** activate the new version automatically. To start using it for backups, manually update the version constant in `lib.sh`:
 
 ```bash
-AGE_VERSION="v1.3.1"
+AGE_VERSION="v1.4.0"
 ```
 
 This deliberate step ensures you are always in control of which version encrypts your backups.
@@ -1812,16 +1827,16 @@ Mirror of `setup-age.sh` for minisign. Same flow, same versioned directory layou
 sudo /root/vault/setups_scripts/setup-minisign.sh
 
 # Download a specific version
-sudo /root/vault/setups_scripts/setup-minisign.sh 0.12
+sudo /root/vault/setups_scripts/setup-minisign.sh 2.0.1
 ```
 
 After running, update `MINISIGN_VERSION` in `lib.sh`:
 
 ```bash
-MINISIGN_VERSION="0.12"
+MINISIGN_VERSION="2.0.1"
 ```
 
-> **Note**: neither `age` nor `minisign` is added to `PATH`. Callers must use the full `${AGE_BINARY}` / `${MINISIGN_BINARY}` paths (which `lib.sh` builds from `AGE_VERSION` / `MINISIGN_VERSION`). All scripts in `root_scripts/` already do this; humans running either tool by hand need to remember (e.g., `/srv/tools/age/v1.3.1/age -d ...`, `/srv/tools/minisign/0.12/minisign -V ...`).
+> **Note**: neither `age` nor `minisign` is added to `PATH`. Callers must use the full `${AGE_BINARY}` / `${MINISIGN_BINARY}` paths (which `lib.sh` builds from `AGE_VERSION` / `MINISIGN_VERSION`). All scripts in `root_scripts/` already do this; humans running either tool by hand need to remember (e.g., `/srv/tools/age/v1.4.0/age -d ...`, `/srv/tools/minisign/2.0.1/minisign -V ...`).
 
 > **Upstream signature verification**: `setup-age.sh` and `setup-minisign.sh` currently trust GitHub's HTTPS only, they do not verify upstream signatures of the downloaded binaries. This is tracked as `ideas.md` #8, the planned approach is `gh attestation verify` (one unified verifier for any GitHub-released artifact, including future tooling we add).
 
@@ -1829,20 +1844,21 @@ MINISIGN_VERSION="0.12"
 
 ### 🔓 **Decrypting a Backup**
 
-Each backup bundle is **self-contained** and includes age + minisign binaries for both Linux and Windows. See `DECRYPT.txt` (included in every bundle) for detailed step-by-step instructions. High-level flow:
+**Follow [`RESTORE.md`](RESTORE.md)**, the trusted runbook (a copy lives with the keys in the VeraCrypt container). Bundles up to 2026-12-10 still carry a `DECRYPT.txt`: don't run commands from it, it came with the bundle. High-level flow:
 
 1. **Extract the outer bundle**, `tar xzf vaultwarden-backup-bundle-YYYY-MM-DD-HHMMSS.tar.gz` (the copy from TrueNAS or the Storage Box; on the VM itself it has no `-HHMMSS`)
-2. **Verify the signature** (CRITICAL, do not skip):
+2. **Check the bundled age and minisign against the official release**: `RESTORE.md` has commands (PowerShell and Linux) that download the exact same versions from GitHub and compare them byte for byte with the bundled binaries, printing `OK` or `MISMATCH`. The checksums inside the bundle can't do this (a swapped binary comes with swapped checksums). `MISMATCH`, or no internet: use your own trusted copies.
+3. **Verify the signature** (CRITICAL, do not skip):
    ```bash
-   ./minisign -V -p /path/to/your-trusted-minisign.pub -m vw-data-backup-YYYY-MM-DD.tar.gz.age
+   ./minisign -V -p /path/to/your-trusted-minisign.pub -m vw-data-backup-YYYY-MM-DD.tar.gz.age -x vw-data-backup-YYYY-MM-DD.tar.gz.age.minisig2
    ```
-   Expected output: `Signature and comment signature verified`. **Anything else → STOP**, the bundle is compromised or corrupt at the backup destination. Don't decrypt.
-3. **(Optional) Verify checksums**, compare against `manifest-YYYY-MM-DD.txt`. Redundant if step 2 passed (the signature covers the encrypted archive cryptographically); useful for older unsigned bundles only.
-4. **Decrypt**:
+   The bundled minisign once step 2 said `OK`, or your own trusted one (SLH-DSA needs 2.0+). Bundles from before 2026-12-10: the old Ed25519 public key and `.minisig`. Expected output: `Signature and comment signature verified`. **Anything else → STOP**, the bundle is compromised or corrupt at the backup destination. Don't decrypt.
+4. **(Optional) Verify checksums**, compare against `manifest-YYYY-MM-DD.txt`. Redundant if step 3 passed (the signature covers the encrypted archive cryptographically); useful for older unsigned bundles only.
+5. **Decrypt** (the bundled age once step 2 said `OK`, or your own):
    ```bash
    ./age -d -i /path/to/identity.txt -o vw-data-backup-YYYY-MM-DD.tar.gz vw-data-backup-YYYY-MM-DD.tar.gz.age
    ```
-5. **Extract the decrypted archive into a fresh sub-directory** so it doesn't dump 60+ files into wherever you're sitting:
+6. **Extract the decrypted archive into a fresh sub-directory** so it doesn't dump 60+ files into wherever you're sitting:
    ```bash
    mkdir vw-data-restore-YYYY-MM-DD
    tar xzf vw-data-backup-YYYY-MM-DD.tar.gz -C vw-data-restore-YYYY-MM-DD

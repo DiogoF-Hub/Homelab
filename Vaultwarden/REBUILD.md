@@ -192,9 +192,11 @@ server too; same logic.
 Secret inventory you must have on hand before Phase 10:
 
 - age private key (above).
-- minisign public key (above), and the **minisign private key**
-  (`minisign.key`) ready to land on the new VM at
-  `/root/vault/minisign.key`. See README §Minisign Key Pair Generation.
+- minisign public key (above). The **minisign private key** isn't
+  carried over: since 2026-12-10 it's made on the VM itself (SLH-DSA,
+  minisign 2.x), so a rebuilt VM gets a new key pair and you save its
+  new public key as the trusted copy. Old bundles keep verifying with
+  the old public key. See README §Minisign Key Pair Generation.
 - Cloudflare API token (DNS-01 ACME challenge) *or* Cloudflare Tunnel
   token (the long string copied from the tunnel-creation screen in the
   Zero Trust dashboard, Phase 11 walks through getting it).
@@ -360,9 +362,19 @@ Port <ssh_port>
 # account, never reached over SSH.
 AllowUsers vwadmin fetcher
 
+# Host key: ECDSA P-384 only (2026-12-10, the NSA post-quantum advisory
+# flags Ed25519 and P-256). Create it before sshd starts with this file,
+# see below. The stock key files stay but are never offered.
+HostKey /etc/ssh/ssh_host_ecdsa384_key
+HostKeyAlgorithms ecdsa-sha2-nistp384
+
 # MACs: SHA-2 only, no hmac-sha1 / umac-64 / umac-128 (CIS 42104,
 # 2026-11-19). Every current OpenSSH client negotiates hmac-sha2-*-etm.
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
+
+# Post-quantum key exchange only (2026-12-10): ML-KEM for current clients,
+# sntrup761 for TrueNAS (its OpenSSH 9.2 only knows the @openssh.com name).
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
 
 # Logging
 SyslogFacility AUTH
@@ -375,6 +387,8 @@ MaxAuthTries 2
 MaxSessions 2
 
 PubkeyAuthentication yes
+# Login keys: ECDSA P-521 only (2026-12-10), for vwadmin and fetcher.
+PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521
 ChallengeResponseAuthentication no
 PasswordAuthentication no
 PermitEmptyPasswords no
@@ -458,12 +472,14 @@ Match User fetcher
 > add it back later (and remember to `systemctl restart ssh` after the
 > edit).
 
-Before restarting sshd: copy your workstation pubkey (ED25519, like
-every SSH key in this setup: `ssh-keygen -t ed25519`) to
-`/home/vwadmin/.ssh/authorized_keys` **first**, otherwise the next
-session will lock you out:
+Before restarting sshd: create the P-384 host key the config names, and
+copy your workstation pubkey (ECDSA P-521, like every login key in this
+setup since 2026-12-10: made in Termius, or `ssh-keygen -t ecdsa -b 521`)
+to `/home/vwadmin/.ssh/authorized_keys` **first**, otherwise sshd won't
+start or the next session will lock you out:
 
 ```bash
+sudo ssh-keygen -t ecdsa -b 384 -N '' -C root@<vm-hostname> -f /etc/ssh/ssh_host_ecdsa384_key
 sudo mkdir -p /home/vwadmin/.ssh
 sudo nano /home/vwadmin/.ssh/authorized_keys   # paste your workstation pubkey
 sudo chown -R vwadmin:vwadmin /home/vwadmin/.ssh
@@ -512,8 +528,8 @@ This is a host-level kernel setting, applies to every container.
 ### Wazuh agent (if matching the reference setup)
 
 The reference setup runs the Wazuh agent on every host (Vaultwarden VM,
-dmz-gw, the LAN Pi-hole VM, the Suricata sensor, the Proxmox host and
-the edge VPS; `wazuh-home` is the manager itself), all enrolled with the
+dmz-gw, the LAN Pi-hole VM, the Suricata sensor, the Proxmox host, the
+UniFi controller and the edge VPS; `wazuh-home` is the manager itself), all enrolled with the
 dedicated `wazuh-home` manager. What matters for this stack:
 
 - **Vaultwarden VM**, a `modsec-tail.py` sidecar (runs as a dedicated
@@ -927,7 +943,7 @@ copied **as they are**, folder names included, and the crypto material
 /root/vault/
 ├── root_scripts/     {main,lib,backup,docker-update,system-update,reboot}.sh
 ├── setups_scripts/   setup-age.sh, setup-minisign.sh
-└── age-recipient.txt, minisign.key, minisign.pub, DECRYPT.txt   (Phase 8)
+└── age-recipient.txt, minisign.key, minisign.pub   (Phase 8)
 ```
 
 `lib.sh` sees that it sits in a `root_scripts/` folder and takes the
@@ -966,10 +982,10 @@ sudo /root/vault/setups_scripts/setup-minisign.sh
 After both run, **confirm the version constants in `lib.sh` match what
 just got pinned**:
 
-- `AGE_VERSION` (currently `v1.3.2`)
-- `MINISIGN_VERSION` (currently `0.12`)
+- `AGE_VERSION` (currently `v1.4.0`)
+- `MINISIGN_VERSION` (currently `2.0.1`)
 
-If `setup-age.sh` pulled a newer version (e.g. `v1.4.0`) and you want
+If `setup-age.sh` pulled a newer version (e.g. `v1.5.0`) and you want
 to use it, edit `lib.sh`'s `AGE_VERSION`. The script does **not**
 auto-bump the constant, that's deliberate, so an upgrade can't happen
 silently.
@@ -978,7 +994,7 @@ silently.
 > builds the absolute paths from the version constants
 > (`${AGE_BINARY}`, `${MINISIGN_BINARY}`). All scripts in
 > `root_scripts/` already use those constants. Humans running either
-> tool by hand need the full path, e.g. `/srv/tools/age/v1.3.1/age`.
+> tool by hand need the full path, e.g. `/srv/tools/age/v1.4.0/age`.
 
 ## Phase 8, Backup-crypto material in `/root/vault/`
 
@@ -990,8 +1006,7 @@ for this runbook, only the resulting state matters.
 ### Required end-state
 
 ```
-$ sudo ls -l /root/vault/{age-recipient.txt,minisign.key,minisign.pub,DECRYPT.txt}
--rw-r--r-- 1 root root  ... DECRYPT.txt
+$ sudo ls -l /root/vault/{age-recipient.txt,minisign.key,minisign.pub}
 -rw------- 1 root root  ... age-recipient.txt
 -rw------- 1 root root  ... minisign.key
 -rw-r--r-- 1 root root  ... minisign.pub
@@ -1000,9 +1015,9 @@ $ sudo ls -l /root/vault/{age-recipient.txt,minisign.key,minisign.pub,DECRYPT.tx
 Permissions / ownership rule of thumb after the files are in place:
 
 ```bash
-sudo chown root:root /root/vault/{age-recipient.txt,minisign.key,minisign.pub,DECRYPT.txt}
+sudo chown root:root /root/vault/{age-recipient.txt,minisign.key,minisign.pub}
 sudo chmod 600       /root/vault/{age-recipient.txt,minisign.key}
-sudo chmod 644       /root/vault/{minisign.pub,DECRYPT.txt}
+sudo chmod 644       /root/vault/minisign.pub
 ```
 
 `lib.sh:verify_minisign_prereqs()` warns if `minisign.key` is anything
@@ -1011,12 +1026,14 @@ other than `600`, fix it now rather than at the next `main.sh` run.
 ### What goes in each file
 
 - **`age-recipient.txt`**, the age **public** key (one line starting
-  `age1...`). Generated on a clean machine per README §Age Key Pair
+  `age1pq1...`, post-quantum since 2026-12-10; a plain `age1...` key
+  makes the backup log warn). Generated on a clean machine per README §Age Key Pair
   Generation; copy only the public line into this file. The matching
   **private** key (`identity.txt`) **never** lands on this VM, keep
   it on a USB stick / printed paper / encrypted offline backup.
   Plural of "not on this VM."
-- **`minisign.key`**, the minisign **private** key. Has to live on
+- **`minisign.key`**, the minisign **private** key (SLH-DSA since
+  2026-12-10, made on the VM with minisign 2.x). Has to live on
   the VM so `backup.sh` can sign each bundle unattended. Generate with
   **no passphrase**, `lib.sh`'s `MINISIGN_KEY_PASSPHRASE_FILE` is
   intentionally empty (see the `lib.sh` comments around line 132 for
@@ -1026,12 +1043,9 @@ other than `600`, fix it now rather than at the next `main.sh` run.
   restore-test machine). The pubkey embedded in any bundle's manifest
   is a lookup hint, **not** a trust anchor, see README §Backup Bundle
   Structure.
-- **`DECRYPT.txt`**, the canonical copy of the repo-root `DECRYPT.txt`.
-  `backup.sh` reads it from `${DECRYPT_TXT}` (which `lib.sh` builds as
-  `/root/vault/DECRYPT.txt`) and bundles a copy into every backup,
-  editing this file directly affects what end-users see at restore
-  time, so version-control your edits via the repo copy and re-deploy
-  rather than editing the on-VM file in place.
+- No `DECRYPT.txt` any more (removed 2026-12-11): bundles carry no
+  instructions, restores follow [`RESTORE.md`](RESTORE.md), kept in the
+  repo and with the keys.
 
 ## Phase 9, `fetcher` user (TrueNAS pull source)
 
@@ -1061,10 +1075,11 @@ Create the account:
 
 ```bash
 # Standard interactive adduser, accept the default shell (/bin/bash)
-# and set a password when prompted (the password is unused for SSH
-# because PasswordAuthentication=no is set in sshd, but creating the
-# account without one is fragile across distros).
+# and set any password when prompted, then lock it (2026-12-10): the
+# key login keeps working, because with UsePAM yes sshd leaves the lock
+# check to PAM, which only looks at expiry.
 sudo adduser fetcher
+sudo passwd -l fetcher   # passwd -S fetcher shows L
 
 # Confirm not in sudo or any other privileged group:
 groups fetcher   # expect: just "fetcher"
@@ -1086,12 +1101,13 @@ drwx------ 2 fetcher fetcher  ... /home/fetcher/.ssh
 ```
 
 The `authorized_keys` file contains a **single** line: the public key
-matching `/root/.ssh/fetcher_automation` on TrueNAS (the path
+matching `/root/.ssh/fetcher_vault_ecdsa521` on TrueNAS (ECDSA P-521, made in
+Termius without a passphrase; the path
 `truenas-script.sh` reads as `VM_SSH_KEY` from its `truenas-script.env`), prefixed with
 two options:
 
 ```
-from="<truenas_ip>",restrict ssh-ed25519 AAAA... <comment>
+from="<truenas_ip>",restrict ecdsa-sha2-nistp521 AAAA... <comment>
 ```
 
 - `from="<truenas_ip>"`: the key is refused from any other source
@@ -1518,7 +1534,7 @@ sudo /root/vault/root_scripts/main.sh
 Expected sequence:
 
 1. `backup.sh`, stops containers → tars `/srv/vw-data` → age-encrypts
-   → minisign-signs → bundles binaries + manifest + DECRYPT.txt →
+   → minisign-signs → bundles binaries + manifest →
    restarts containers → 30-day retention sweep. Result lands at
    `/srv/backups/vaultwarden-backup-bundle-YYYY-MM-DD.tar.gz`. Logs
    to `/srv/logs/backup/vault-backup-YYYY-MM-DD.log`. Exit codes
@@ -1571,13 +1587,18 @@ This is where you verify the rebuild worked. Not theoretical, do it.
    ```bash
    tar -xzf vaultwarden-backup-bundle-YYYY-MM-DD-HHMMSS.tar.gz
    ```
-3. **Verify the signature first** (against your externally-stored
-   `minisign.pub`, the bundle does NOT include a trusted pubkey by
-   design):
+3. **Verify the signature first**, then decrypt, exactly as in
+   [`RESTORE.md`](RESTORE.md) (trusted binaries, the signed trusted
+   comment naming this archive, Windows commands too). The short Linux
+   version, against your externally-stored `minisign.pub` (the bundle
+   does NOT include a trusted pubkey by design):
    ```bash
    ./minisign -V -p /path/to/your/external/minisign.pub \
-       -m vw-data-backup-YYYY-MM-DD.tar.gz.age
+       -m vw-data-backup-YYYY-MM-DD.tar.gz.age \
+       -x vw-data-backup-YYYY-MM-DD.tar.gz.age.minisig2
    ```
+   (Bundles from before 2026-12-10: the old Ed25519 public key and
+   `.minisig`, see README §Key rotation 2026-12-10.)
    Expected: `Signature and comment signature verified`. Anything else
    → **stop**, the bundle is tampered or you're looking at the wrong
    pubkey.
@@ -1709,7 +1730,7 @@ Tick all of these before declaring the rebuild done:
       `phase=run` line to `/srv/logs/status/*.jsonl` and posted a green
       #maintenance Discord report.
 - [ ] `/srv/backups/vaultwarden-backup-bundle-YYYY-MM-DD.tar.gz` exists
-      and is signed (the `.minisig` is bundled inside).
+      and is signed (the `.minisig2` is bundled inside).
 - [ ] TrueNAS shows the latest bundle (the `truenas-script.sh` cron
       pulled it via `fetcher`).
 - [ ] Hetzner Storage Box shows the same bundle (second-tier

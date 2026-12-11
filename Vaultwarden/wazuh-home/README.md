@@ -16,8 +16,9 @@ This folder holds the Wazuh-side configuration for the Vaultwarden stack: struct
 | **dpkg config files** (all hosts) | an upgrade kept a locally edited config file | 100600-100601 | #config-files, @ on every `keep` |
 | **Agent health** (all agents) | an agent has had no contact for 15 min | built-in 504 | #agents, @ every time |
 | **OPNsense firewall** (syslog) | blocked traffic from / to the Vault VM | 100700-100701 (on built-in 87701) | #firewall, once per connection per 3 min |
+| **UniFi controller** (CEF syslog) | admin logins, config changes, devices, PoE, Wi-Fi clients | ph0tacular/unifi-wazuh 100102-100210 | #unifi, five rules only (UniFi OS event, AP underpowered, device offline, failed update, disconnect storms); all @ except the UniFi OS event |
 
-One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in ideas.md), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701, Squid allowed requests 100800 (the retired text-log DNS pipeline used 100190-100210; keep new pipelines clear of those).
+One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in ideas.md), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701, Squid allowed requests 100800, UniFi (ph0tacular/unifi-wazuh) 100102-100210. The retired text-log DNS pipeline used 100190-100210; the UniFi set overlaps it, which is fine because nothing live uses those IDs any more (checked in the manager's rules on 2026-12-02). Keep our own new pipelines at 100250 and up.
 
 Squid needs no agent-side file: the Wazuh agent installer auto-discovers `/var/log/squid/access.log` on dmz-gw (as long as Squid is installed before the agent), and the squid decoder is built into Wazuh. The built-in rules only alert on error codes, so allowed requests would stay at level 0 (archives only, 30 days, no `rule.*` fields); [`squid/manager-squid-rules.xml`](squid/manager-squid-rules.xml) lifts them to level 3 (rule 100800) so every request is in the alerts index for 180 days.
 
@@ -37,6 +38,7 @@ wazuh-home/
 ├── dpkg/          manager-dpkg-decoder.xml + manager-dpkg-rules.xml   (no agent file: /var/log/dpkg.log is a default localfile)
 ├── squid/        manager-squid-rules.xml   (no agent file: the agent installer finds Squid's access.log)
 ├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml   (no agent: OPNsense sends syslog)
+├── unifi/         README.md + rsyslog-unifi.conf + logrotate-unifi + manager-unifi-localfile.xml + unifi_decoders.xml + unifi_rules.xml   (the controller sends CEF syslog; decoders + rules by ph0tacular/unifi-wazuh)
 ├── manager/       manager-global.snippet.xml          (logall_json; manager-wide, not pipeline-specific)
 ├── integrations/  custom-discord.py + manager-discord-integration.xml + discord-webhooks.json.example
 ├── retention/     ism-delete-30d.json + ism-delete-180d.json + wazuh-log-cleanup.{sh,service,timer}   (manager host)
@@ -363,7 +365,7 @@ sudo zgrep -hF '<Audit ID>' /srv/bw-logs/modsec_audit.log* | jq '.transaction.me
 
 ## fail2ban bans (all hosts)
 
-Every host runs an sshd jail on its real SSH port (the Proxmox host too, since 2026-11-29, with rsyslog for `/var/log/auth.log`), and every agent tails its own `/var/log/fail2ban.log` (the manager in its own `ossec.conf`). The manager decodes it and rule 100401 fires on a ban. One channel, #fail2ban in the General category, for all of them; the message's Agent field says which host banned.
+Every host runs an sshd jail on its real SSH port (the Proxmox host too, since 2026-11-29, and the UniFi controller since 2026-11-30, both with rsyslog for `/var/log/auth.log`), and every agent tails its own `/var/log/fail2ban.log` (the manager in its own `ossec.conf`). The manager decodes it and rule 100401 fires on a ban. One channel, #fail2ban in the General category, for all of them; the message's Agent field says which host banned.
 
 Test without locking anyone out: on any host, `sudo fail2ban-client set sshd banip 192.0.2.1` (a documentation address) → one #fail2ban message; then `sudo fail2ban-client set sshd unbanip 192.0.2.1`. A real one: three SSH logins as a user that doesn't exist (`ssh -o PubkeyAuthentication=no -o BatchMode=yes testuser@<host>`) within 10 minutes, from an address you can afford to have banned for an hour (a VPN).
 
@@ -403,6 +405,10 @@ One blocked TCP connect logs several lines (SYN retries) and a scan logs hundred
 
 Test: from the Vault VM, `curl --noproxy '*' -m 5 http://1.1.1.1` (times out) → one #firewall message, and a second run within 3 minutes stays quiet. Full setup (OPNsense side included), tests and gotchas: [`opnsense/README.md`](opnsense/README.md).
 
+## UniFi controller (CEF syslog)
+
+The UniFi controller sends its activity log (Settings → CyberSecure → Traffic Logging → SIEM Server) to wazuh-home on **UDP 5140**, its own rsyslog input next to OPNsense's 514. rsyslog keeps only the controller's address and writes `/var/log/unifi/unifi.log`, which the manager tails. Decoding and rules are the community ruleset by ph0tacular, [ph0tacular/unifi-wazuh](https://github.com/ph0tacular/unifi-wazuh), copied unchanged from commit `ba2fbb2` into `unifi/` (each file starts with a link to its upstream file). `custom-discord.py` posts only the rules in its `UNIFI_ALERTS` to **#unifi** (webhook key `unifi`), all with an @ except a UniFi OS event (console logins not posted); logins, config changes and adoptions stay in the dashboard. Setup, the rule table and the test: [`unifi/README.md`](unifi/README.md).
+
 ## Agent disconnected (built-in rule 504)
 
 Wazuh's own rule **504** fires when the manager hasn't heard from an agent for `agents_disconnection_time` (15 min in the manager's `ossec.conf`, alert immediately after: `agents_disconnection_alert_time` 0). `custom-discord.py` posts it to **#agents** with an @: the VM is down or hung, the agent is stopped, or the network / firewall cuts it off from `wazuh-home`, and either way its logs aren't arriving.
@@ -413,7 +419,7 @@ Test: on any agent VM, `sudo systemctl stop wazuh-agent`, wait about 16 minutes 
 
 ## Maintenance report of the other hosts (LAN Pi-hole VM, wazuh-home, dmz-gw, nids-home, VPS, Proxmox)
 
-The nightly `main.sh` on the LAN Pi-hole VM, `wazuh-home`, dmz-gw, nids-home, the edge VPS and the Proxmox host ends every run with **one JSON line** in `/var/log/maint-status.jsonl` (`event_type=host_maint`, `role` = `pihole` / `wazuh` / `dmzgw` / `nids` / `vps` / `pve`). The same small block of shell sits near the top of every one of these scripts, together with the same root check, script lock and apt-lock wait. Every one of them logs locally to `/srv/logs` and TrueNAS pulls the files over SFTP as `fetcher` (since 2026-11-26 no host mounts the TrueNAS share any more, so a TrueNAS outage can't affect a run). It's simpler than the Vault VM's multi-phase pipeline below because each of these runs is one script:
+The nightly `main.sh` on the LAN Pi-hole VM, `wazuh-home`, dmz-gw, nids-home, the edge VPS, the Proxmox host and the UniFi controller ends every run with **one JSON line** in `/var/log/maint-status.jsonl` (`event_type=host_maint`, `role` = `pihole` / `wazuh` / `dmzgw` / `nids` / `vps` / `pve` / `unifi`). The same small block of shell sits near the top of every one of these scripts, together with the same root check, script lock and apt-lock wait. Every one of them logs locally to `/srv/logs` and TrueNAS pulls the files over SFTP as `fetcher` (since 2026-11-26 no host mounts the TrueNAS share any more, so a TrueNAS outage can't affect a run). It's simpler than the Vault VM's multi-phase pipeline below because each of these runs is one script:
 
 | Field | Meaning |
 |---|---|
@@ -435,9 +441,9 @@ On a reboot the line is written first and the script waits 10 s (15 s on `wazuh-
 - `maintenance/host-maint.localfile.xml` , the `<localfile>` (json) for `/var/log/maint-status.jsonl`, on each of those hosts (on `wazuh-home` in the manager's own `ossec.conf`).
 - `maintenance/logrotate-maint-status` , `/etc/logrotate.d/maint-status` on each host (monthly, `copytruncate`).
 - `maintenance/manager-host-maint-rules.xml` , 100510 (base, L0) / 100511 (ok, L3) / 100512 (degraded or fail, L11).
-- `integrations/manager-discord-integration.xml` , the `rule_id 100511,100512` block. `custom-discord.py` posts to the `#maintenance` channel of the host's Discord category (webhook keys `maintenance-pihole`, `maintenance-wazuh`, `maintenance-vps`, `maintenance-dmzgw`, `maintenance-nids`, `maintenance-pve`; nids-home's report also has a Pi EEPROM field; until a key is set, that host's report goes to the Vault VM's #maintenance). Same look as the Vault VM's report: 🟢 ok, 🔵 ok with updated container images (Pi-hole VM, dmz-gw), a new nginx on the VPS or a new Squid on dmz-gw, 🟠 degraded, 🔴 fail; @ on degraded / fail, on updated images and on an nginx or Squid update.
+- `integrations/manager-discord-integration.xml` , the `rule_id 100511,100512` block. `custom-discord.py` posts to the `#maintenance` channel of the host's Discord category (webhook keys `maintenance-pihole`, `maintenance-wazuh`, `maintenance-vps`, `maintenance-dmzgw`, `maintenance-nids`, `maintenance-pve`, `maintenance-unifi`; nids-home's report also has a Pi EEPROM field, the UniFi controller's the controller check and the UniFi OS Server / UniFi Network versions; until a key is set, that host's report goes to the Vault VM's #maintenance). Same look as the Vault VM's report: 🟢 ok, 🔵 ok with updated container images (Pi-hole VM, dmz-gw), a new nginx on the VPS, a new Squid on dmz-gw or an automatic UniFi update on the UniFi controller, 🟠 degraded, 🔴 fail; @ on degraded / fail, on updated images and on an nginx, Squid or UniFi update.
 
-Every one of these hosts has its agent and the localfile now (the Proxmox host since 2026-11-28, the VPS since 2026-11-29), so every report reaches Discord.
+Every one of these hosts has its agent and the localfile now (the Proxmox host since 2026-11-28, the VPS since 2026-11-29, the UniFi controller since 2026-11-30), so every report reaches Discord.
 
 Each script also sets the `wazuh-agent` apt hold again right before `apt-get update` when it's missing: a remote (WPK) agent upgrade from `wazuh-home` installs the package with `dpkg`, which drops the hold (see [`UPGRADE.md`](UPGRADE.md)). It's idempotent and silent when the hold is there; a failure to set it is a run error.
 
@@ -500,6 +506,7 @@ sudo ufw allow 443/tcp comment 'Wazuh dashboard'
 sudo ufw allow 1514/tcp comment 'Wazuh agents'
 sudo ufw allow 1515/tcp comment 'Wazuh agent enrollment'
 sudo ufw allow from <opnsense-ip> to any port 514 proto udp comment 'OPNsense syslog'
+sudo ufw allow from <unifi-controller-ip> to any port 5140 proto udp comment 'UniFi syslog'
 sudo ufw --force enable
 ```
 
@@ -507,7 +514,8 @@ Checks: `sudo ufw status verbose`; `curl -sk -o /dev/null -w '%{http_code}\n' ht
 gives `401` (API up locally); `sudo /var/ossec/bin/agent_control -l` shows
 every agent `Active`; `sudo journalctl -k --since "-5min" | grep 'UFW BLOCK'`
 shows nothing legitimate. `<opnsense-ip>` is OPNsense's address on this host's
-network, the same one `rsyslog-opnsense.conf` accepts.
+network, the same one `rsyslog-opnsense.conf` accepts; `<unifi-controller-ip>`
+is the one `unifi/rsyslog-unifi.conf` accepts.
 
 ### Agent enrolment password
 

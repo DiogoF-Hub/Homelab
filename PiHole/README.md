@@ -7,7 +7,7 @@ Until October 2026 this was an Ubuntu Server VM, and Squid ran on a second Ubunt
 It is a **two-container stack**, not just Pi-hole:
 
 * **`pihole`** does the blocking, the local DNS records, and the HTTPS-only web interface
-* **`dnsproxy`** ([`adguard/dnsproxy`](https://github.com/AdguardTeam/dnsproxy)) sits behind it as a **DNS-over-HTTPS forwarder** to Cloudflare Family, bound to loopback only
+* **`dnsproxy`** ([`adguard/dnsproxy`](https://github.com/AdguardTeam/dnsproxy)) sits behind it as a **DNS-over-HTTPS forwarder** to Quad9, bound to loopback only
 
 Both run with `network_mode: host`, so nothing leaves the box as plaintext DNS except the two bootstrap lookups that resolve the DoH endpoint itself.
 
@@ -22,7 +22,7 @@ Everything here is public for transparency and to help others learn, but you **m
 ```
 PiHole/
 ├── .env                      # FTLCONF_webserver_api_password (committed EMPTY, see warning below)
-├── docker-compose.yml        # The whole stack: dnsproxy + pihole, fully env-configured
+├── docker-compose.yml        # The whole stack: dnsproxy + pihole, the fixed settings as env vars
 ├── blocklist.txt             # 70 adlist URLs, paste into Adlists
 ├── cookielist_whitelist.txt  # 223 cookie-consent (CMP) domains to allowlist
 ├── manual_domains_block.txt  # REGEX blacklist entries (not exact domains)
@@ -59,12 +59,12 @@ guest wifi ──> OPNsense Unbound ─┘        │  blocking, local records, 
                                           │
                                           │  DoH
                                           ▼
-                          https://family.cloudflare-dns.com/dns-query
+                          https://dns.quad9.net/dns-query
 ```
 
 Most clients point **straight at Pi-hole** (each VLAN's DHCP hands out `192.168.25.2`). The guest wifi is the exception: those devices resolve through OPNsense Unbound, which forwards to Pi-hole. That one indirect path is what drives the rate-limiting choice further down.
 
-`1.1.1.1` / `1.0.0.1` appear in the compose as **bootstrap only**. They resolve the hostname `family.cloudflare-dns.com` at startup, they are not used to answer client queries. Actual resolution is Cloudflare **Family** (malware + adult filtering), encrypted end to end.
+`9.9.9.9` / `149.112.112.112` appear in the compose as **bootstrap only**. They resolve the hostname `dns.quad9.net` at startup, they are not used to answer client queries. Actual resolution is **Quad9** (drops known malicious domains), encrypted end to end. Quad9 has no adult-content filter, so SafeSearch is forced on the big search engines with CNAME records instead (see below). Earlier the upstream was Cloudflare Family (`family.cloudflare-dns.com`, malware + adult filtering).
 
 ---
 
@@ -88,9 +88,9 @@ FTLCONF_webserver_api_password=YourStrongPassword
 command: >
   -l 127.0.0.1
   -p 5335
-  -u https://family.cloudflare-dns.com/dns-query
-  -b 1.1.1.1:53
-  -b 1.0.0.1:53
+  -u https://dns.quad9.net/dns-query
+  -b 9.9.9.9:53
+  -b 149.112.112.112:53
   --cache
 ```
 
@@ -100,46 +100,51 @@ command: >
 | `-p 5335` | Non-standard port, stays clear of Pi-hole on 53. |
 | `-u` | Upstream DoH endpoint. |
 | `-b` | Plain-DNS bootstrap, used once to resolve the DoH hostname. |
-| `--cache` | Local cache, cuts repeat round trips to Cloudflare. |
+| `--cache` | Local cache, cuts repeat round trips to Quad9. |
 
 ---
 
 ### **`pihole` service**
 
-Everything is configured through `FTLCONF_*` environment variables rather than through the web UI.
+Settings are split in two on purpose:
 
-> **Important:** any setting supplied via `FTLCONF_*` becomes **read-only in the web UI and CLI**. That applies to all of them, not just the array ones. For `FTLCONF_dns_hosts` in particular the array **replaces** the UI list entirely, so every local DNS record you want has to be in compose.
+* **In the compose** (`FTLCONF_*` environment variables): the ones that are part of how the stack works and never change from the UI: upstream, listening mode, web port, NTP off, SafeSearch, iCloud Private Relay.
+* **In the web UI**: the ones that get edited now and then (local records, conditional forwarding, ...).
 
-#### Local DNS
+The reason: any setting supplied via `FTLCONF_*` becomes **read-only in the web UI and CLI**, and it is applied again at every container start. A setting you'd like to tweak in the UI therefore can't live in the compose. The compose has a comment block listing the UI ones, so nobody adds them back as variables.
 
-| Variable | Purpose |
-| -------- | ------- |
-| `FTLCONF_dns_domain_name` | Local DNS domain (`localdomain`). |
-| `FTLCONF_dns_hosts` | Local A/AAAA records, `IP HOSTNAME [HOSTNAME ...]` per line. Router, switch, NAS, proxy. |
-| `FTLCONF_dns_revServers` | Reverse servers (what used to be called conditional forwarding). Sends PTR lookups for a range to the server that actually knows the names. Format: `<enabled>,<range>,<server>[#port][,<domain>]`. |
-
-The `dns_hosts` array also **sinkholes wpad** (`0.0.0.0` / `::` for `wpad` and `wpad.localdomain`). That's generic hardening, keep it: it stops a hostile network from serving a Web Proxy Auto-Discovery PAC file that would silently reroute traffic.
-
-`revServers` covers the local `/24`s (one line per VLAN), all pointed back at OPNsense because it's also the DHCP server and therefore the only thing that knows the lease-to-name mapping (on the real VM: Unbound on the Pi-hole VLAN's gateway, `192.168.25.1`), plus the Tailscale CGNAT range `100.64.0.0/10` pointed at MagicDNS on `100.100.100.100`.
-
-#### Privacy / noise
+#### In the compose
 
 | Variable | Purpose |
 | -------- | ------- |
-| `FTLCONF_dns_bogusPriv` | Answers private-range PTR lookups locally with NXDOMAIN instead of forwarding them, so internal network layout never leaks upstream. `revServers` still wins for the ranges it covers. |
-| `FTLCONF_webserver_api_excludeDomains` | Hides matching domains from Top Domains and the Query Log **without blocking them**. Regex, one per line. Used for wpad noise and Bonjour `_dns-sd._udp` service discovery chatter. |
 | `FTLCONF_dns_specialDomains_iCloudPrivateRelay` | `false`, so iCloud Private Relay is not blocked. Mostly to kill the persistent dashboard warning. |
+| `FTLCONF_dns_cnameRecords` | Forces SafeSearch: `google.com` and the Google country domains in use point at `forcesafesearch.google.com`, `www.bing.com` at `strict.bing.com`, `duckduckgo.com` at `safe.duckduckgo.com` (YouTube left alone). Format: `<domain>,<target>` pairs separated by `;`. Needed because Quad9 doesn't filter adult content. |
 
-> **Backslash gotcha:** the escaping rule differs by where you write the regex.
-> * **Env var / compose:** single backslash, e.g. `^wpad\.`. FTL does no unescaping on env values, it stores the raw bytes.
+`TZ`, NTP, the upstream, the web port and the reachability settings are below.
+
+#### Set in the web UI
+
+Not in the compose (see above). Each one can be found under **Settings > All settings** (switch on Expert mode) by its `pihole.toml` key; most also have their own page.
+
+| Setting (`pihole.toml` key) | Where / value | Why |
+| --------------------------- | ------------- | --- |
+| `dns.domain.name` | `localdomain` | Local DNS domain, the same one OPNsense's DHCP hands out. |
+| `dns.hosts` | **Settings > Local DNS Records**. `0.0.0.0` and `::` for `wpad` and `wpad.localdomain`, plus any record Unbound doesn't already know | Sinkholes Web Proxy Auto-Discovery, so a hostile network can't serve a PAC file that silently reroutes traffic. Generic hardening, keep it. Hosts with a DHCP lease don't need a record here: Unbound knows their names, and a stale copy here would shadow the lease. |
+| `dns.revServers` | **Settings > DNS > Conditional forwarding**, one line per VLAN: `true,192.168.173.0/24,192.168.25.1,localdomain` (same for each `/24`), plus `true,100.64.0.0/10,100.100.100.100,<your-tailnet>.ts.net` | Reverse lookups (PTR) for a range go to the server that knows the names: OPNsense Unbound on the Pi-hole VLAN's gateway, because OPNsense is also the DHCP server. The Tailscale CGNAT range goes to MagicDNS. Format: `<enabled>,<range>,<server>[#port][,<domain>]`. |
+| `dns.bogusPriv` | **Settings > DNS**, "Never forward reverse lookups for private IP ranges": on | Private-range PTR lookups are answered locally (NXDOMAIN) instead of going upstream, so the internal layout never leaks. `revServers` still wins for the ranges it covers. |
+| `webserver.api.excludeDomains` | `^wpad\.` and `\._dns-sd\._udp\.`, one per line | Hides wpad noise and Bonjour `_dns-sd._udp` service discovery chatter from Top Domains and the Query Log **without blocking them**. |
+| `dns.rateLimit.count`, `dns.rateLimit.interval` | **Settings > DNS > Rate-limiting**: both `0` (off) | See Rate limiting below. |
+
+> **Backslash gotcha:** the escaping rule differs by where you write a regex.
+> * **Web UI textarea:** single backslash, e.g. `^wpad\.`.
+> * **Env var / compose:** single backslash too. FTL does no unescaping on env values, it stores the raw bytes.
 > * **`pihole.toml`:** doubled, e.g. `^wpad\\.`, because TOML basic strings process escapes.
-> * **Web UI textarea:** single backslash.
 >
-> A doubled backslash in the env var still compiles as a valid regex (escaped literal backslash + any-char), so FTL logs no error, it just silently never matches anything.
+> A doubled backslash in the UI or an env var still compiles as a valid regex (escaped literal backslash + any-char), so FTL logs no error, it just silently never matches anything.
 
 #### Rate limiting
 
-`FTLCONF_dns_rateLimit_count` and `FTLCONF_dns_rateLimit_interval` are both `0`, which disables rate limiting.
+Set in the UI to `0` / `0`, which disables rate limiting.
 
 This is deliberate and it is a real tradeoff. Pi-hole rate limits **per source IP**. Direct clients each get their own budget, which is fine, but everything from the **guest wifi arrives via OPNsense Unbound as a single source IP**. The whole guest network's aggregate volume lands in one bucket and trips the default 1000/60s limit, which would blackhole guest DNS entirely.
 
@@ -150,6 +155,8 @@ Disabling it is the blunt fix. If nothing in your network reaches Pi-hole throug
 `FTLCONF_dns_listeningMode: 'all'` with `network_mode: host` makes Pi-hole answer on every interface, LAN and Tailscale. `FTLCONF_dns_reply_host_force4: 'false'` (no fixed `FTLCONF_dns_reply_host_IPv4`) makes `pi.hole` resolve to the address of the interface the query came in on: the LAN address on the LAN, the Pi-hole's own Tailscale address (100.x) over Tailscale.
 
 Forcing the LAN address used to work while Proxmox was the Tailscale subnet router, because Proxmox rewrote the source address of tailnet traffic. With OPNsense as the subnet router (no source rewrite), a tailnet device reaching `pi.hole` on the LAN address gets its reply from the Pi-hole VM through `tailscale0` (the VM runs Tailscale itself) instead of back through OPNsense, and the connection hangs. Answering with the Tailscale address keeps the whole connection on Tailscale.
+
+Tailscale admin console > DNS: global nameserver = the Pi-hole's Tailscale address, **Override DNS servers** on, and **search domain `localdomain`** (added 2026-12-02). Without the search domain, short names (`opnsense-home`, `unifi-home`) failed away from home: the device only appended the tailnet's own `ts.net` domain, so the Pi-hole never got `<name>.localdomain` to forward to Unbound. At home it worked because DHCP hands out `localdomain`. A device with "Use Tailscale DNS" off gets none of this.
 
 After changing any `FTLCONF_*` value, apply it with `docker compose up -d`: `docker compose restart` keeps the old environment.
 
@@ -259,7 +266,7 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
 
 2. **Adapt `docker-compose.yml` to your network**
 
-   At minimum: `FTLCONF_dns_hosts`, `FTLCONF_dns_revServers` and `TZ`. The shipped values are examples from my LAN.
+   At minimum `TZ`, and the Google country domains in `FTLCONF_dns_cnameRecords`. The local records, conditional forwarding and the rest are set in the web UI after the first start (step 4).
 
 3. **Set your password**
 
@@ -281,6 +288,8 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
    ```
 
    It prints an `N FTLCONF environment variables found (X used, Y invalid, Z ignored)` line, plus "did you mean" suggestions for anything it didn't recognize.
+
+   Then log in to the web UI and set everything in [Set in the web UI](#set-in-the-web-ui).
 
 5. **Install `main.sh` and load the crontab entries**
 
@@ -363,12 +372,12 @@ The kernel log shows `UFW BLOCK` lines from devices that answer UPnP discovery (
 
 ## 🔒 Security Features
 
-* **Encrypted upstream.** All resolution goes out over DoH to Cloudflare Family. No plaintext DNS leaves the box apart from the two bootstrap lookups.
+* **Encrypted upstream.** All resolution goes out over DoH to Quad9. No plaintext DNS leaves the box apart from the two bootstrap lookups.
 * **Resolver bound to loopback.** `dnsproxy` listens on `127.0.0.1:5335` only, so nothing off-box can use it as an open resolver even under host networking.
 * **HTTPS-only web interface** on 443, no port-80 listener. Self-signed by default, so treat it as transport encryption rather than authenticated identity until you install a proper cert.
 * **wpad sinkholed** at the DNS layer, blocking hostile PAC-file delivery.
 * **`bogusPriv`**, so private-range reverse lookups are never forwarded upstream and the internal network layout stays internal.
-* **Filtering upstream**, malware and adult content dropped by Cloudflare Family before Pi-hole's own blocklists even come into play.
+* **Filtering upstream**, known malicious domains dropped by Quad9 before Pi-hole's own blocklists even come into play; SafeSearch forced on Google, Bing and DuckDuckGo by CNAME records.
 * **Unattended patching** with a nightly full system upgrade and reboot.
 
 Honest caveats:

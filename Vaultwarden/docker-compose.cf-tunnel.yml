@@ -118,22 +118,20 @@ services:
       LETS_ENCRYPT_DNS_PROVIDER: "cloudflare"
       LETS_ENCRYPT_DNS_CREDENTIAL_ITEM: "api_token ${CLOUDFLARE_API_TOKEN}"
 
-      # TLS hardening: TLS 1.2 + 1.3. "modern" is BunkerWeb's strongest
-      # cipher preset (AEAD-only, no CBC), so keeping TLS 1.2 enabled
-      # broadens client reach without pulling in weak cipher suites.
-      SSL_PROTOCOLS: "TLSv1.2 TLSv1.3"
+      # TLS hardening: TLS 1.3 only (since 2026-12-08). TLS 1.2 has no
+      # post-quantum key exchange, while TLS 1.3 here negotiates the hybrid
+      # X25519MLKEM768 (SSL Labs), so recorded traffic stays safe from a
+      # future quantum computer ("harvest now, decrypt later"). Every current
+      # Bitwarden app and browser speaks TLS 1.3. SSL Labs grades this A
+      # (re-scan 2026-12-08), down from A+ with TLS 1.2 on: dropping TLS 1.2
+      # was the only change. Kept anyway: post-quantum key exchange for every
+      # client matters more than the grade, all the more after the Dec 2026
+      # NSA post-quantum advisory. "modern" is BunkerWeb's strongest preset;
+      # the TLS 1.2 suite order that used to be pinned here
+      # (SSL_CIPHERS_CUSTOM) went with TLS 1.2. TLS 1.3 suites are not
+      # affected by either setting.
+      SSL_PROTOCOLS: "TLSv1.3"
       SSL_CIPHERS_LEVEL: "modern"
-      # TLS 1.2 suites in server-preferred order, set only to fix the order.
-      # BunkerWeb's "modern" preset (SSL_CIPHERS_LEVEL above, which this
-      # overrides for TLS 1.2) lists ECDHE-ECDSA-AES128-GCM-SHA256 first, so
-      # SSL Labs showed AES-128 on top. This puts AES-256-GCM first, then
-      # ChaCha20 for clients without hardware AES, then AES-128-GCM, and
-      # drops the preset's RSA / DHE suites, unused with an EC cert. Tiny
-      # gain, no cost: the grade was already A+ and stays A+. ECDSA only,
-      # matching the Let's Encrypt EC cert; if the cert ever switches to
-      # RSA, add the ECDHE-RSA equivalents or TLS 1.2 handshakes will fail.
-      # TLS 1.3 order is not affected by this setting.
-      SSL_CIPHERS_CUSTOM: "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256"
 
       # HTTP->HTTPS redirect, pinned so a future BunkerWeb default change
       # can't silently drop it. AUTO_REDIRECT redirects when HTTPS is

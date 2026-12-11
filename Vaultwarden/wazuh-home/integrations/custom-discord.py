@@ -30,6 +30,9 @@ WIRED SOURCES (the three pipelines configured today):
   - squid  : Squid access log on the LAN Pi-hole VM (Wazuh built-in squid
              decoder). Pings on action=TCP_DENIED, an egress-allowlist
              denial from the locked-down Vault VM.
+  - unifi  : the UniFi controller's activity log (CEF syslog, rules by
+             ph0tacular/unifi-wazuh, see unifi/README.md). Only the rules in
+             UNIFI_ALERTS post; @ on everything except a UniFi OS event.
 
 WEBHOOKS / SECRETS: the committed copy carries PLACEHOLDER URLs. The real
 per-channel webhooks live in a side-file on the manager,
@@ -95,6 +98,8 @@ WEBHOOKS = {
     "maintenance-dmzgw":  "https://discord.com/api/webhooks/REPLACE_WITH_DMZGW_MAINTENANCE_WEBHOOK",
     "maintenance-nids":   "https://discord.com/api/webhooks/REPLACE_WITH_NIDS_MAINTENANCE_WEBHOOK",
     "maintenance-pve":    "https://discord.com/api/webhooks/REPLACE_WITH_PVE_MAINTENANCE_WEBHOOK",
+    "maintenance-unifi":  "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_MAINTENANCE_WEBHOOK",
+    "unifi":              "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_WEBHOOK",
 }
 try:
     with open("/var/ossec/integrations/discord-webhooks.json") as _wf:
@@ -677,6 +682,26 @@ RELEASE_NOTES = {
     "dnsproxy":        "https://github.com/AdguardTeam/dnsproxy/releases",
 }
 
+# Release pages of the Vault VM's pinned tools, linked from the "Tool update
+# available" field like the image release notes above: age and minisign to
+# the exact new version, wazuh-agent to the release list (its apt version,
+# e.g. 4.14.12-1, isn't the tag name).
+TOOL_RELEASES = {
+    "age":         "https://github.com/FiloSottile/age/releases/tag/{v}",
+    "minisign":    "https://github.com/jedisct1/minisign/releases/tag/{v}",
+    "wazuh-agent": "https://github.com/wazuh/wazuh/releases",
+}
+
+def _tool_update_line(tool, version, note=""):
+    """One 'Tool update available' line: 'tool → version (release notes)'.
+    The version comes from GitHub's tag_name; only characters a tag can
+    hold go into the link."""
+    tag = re.sub(r"[^A-Za-z0-9._-]", "", version)
+    line = f"{tool} → {version}{note}"
+    if tag:
+        line += f" ([release notes]({TOOL_RELEASES[tool].format(v=tag)}))"
+    return line
+
 def _maint_images(data):
     """'Docker images updated' value: one line per image with old -> new
     version (images_detail, ';'-separated) and a release-notes link; falls
@@ -766,13 +791,14 @@ def format_maintenance(alert):
     # upgraded by hand (manager first, then the agents).
     upd = []
     if data.get("age_update"):
-        upd.append(f"age → {data['age_update']}")
+        upd.append(_tool_update_line("age", data["age_update"]))
     if data.get("minisign_update"):
-        upd.append(f"minisign → {data['minisign_update']}")
+        upd.append(_tool_update_line("minisign", data["minisign_update"]))
     if data.get("wazuh_agent_update"):
-        upd.append(f"wazuh-agent → {data['wazuh_agent_update']} (manager first, then all agents)")
+        upd.append(_tool_update_line("wazuh-agent", data["wazuh_agent_update"],
+                                     " (manager first, then all agents)"))
     if upd:
-        fields.append({"name": "🔧 Tool update available", "value": ", ".join(upd), "inline": False})
+        fields.append({"name": "🔧 Tool update available", "value": "\n".join(upd)[:1024], "inline": False})
 
     title = f"{icon} Vault maintenance: {status.upper()}"
     if images_updated:
@@ -785,18 +811,19 @@ def format_maintenance(alert):
     }
 
 
-# --- host maintenance: Pi-hole VM / wazuh-home / VPS / dmz-gw / nids-home / Proxmox
-#     (rules 100511/100512) ---------------------------------------------------
+# --- host maintenance: Pi-hole VM / wazuh-home / VPS / dmz-gw / nids-home / Proxmox /
+#     UniFi controller (rules 100511/100512) ----------------------------------
 
 MAINT_HOST_TITLES = {"pihole": "Pi-hole VM", "wazuh": "wazuh-home", "vps": "Edge VPS", "dmzgw": "dmz-gw",
-                     "nids": "nids-home (Suricata)", "pve": "Proxmox host"}
+                     "nids": "nids-home (Suricata)", "pve": "Proxmox host", "unifi": "UniFi controller"}
 
 def format_host_maintenance(alert):
     """
     Embed for the one-line nightly status a host's main.sh writes
     (event_type=host_maint). Same colours as the Vault VM's report; the @
     is decided by the caller (degraded/fail, updated container images, an
-    nginx update on the VPS or a Squid update on dmz-gw).
+    nginx update on the VPS, a Squid update on dmz-gw, or an automatic
+    UniFi OS Server / UniFi Network update on the UniFi controller).
     mode=check (the Proxmox host) only lists what is waiting: it never
     upgrades, so the APT field says "waiting" and reads apt_pending_detail
     (name installed -> new), or apt_pending from older runs.
@@ -807,11 +834,12 @@ def format_host_maintenance(alert):
     images = data.get("images_updated", "")
     nginx = data.get("nginx_updated", "")
     squid = data.get("squid_updated", "")
+    unifi_upd = data.get("uos_updated", "") or data.get("network_updated", "")
 
     color = {"ok": 3066993, "degraded": 15844367, "fail": 15158332}.get(status, 10070709)
     icon = {"ok": "🟢", "degraded": "🟠", "fail": "🔴"}.get(status, "⚪")
-    if status == "ok" and (images or nginx or squid):
-        color, icon = 3447003, "🔵"    # clean run, new images / nginx / Squid went live
+    if status == "ok" and (images or nginx or squid or unifi_upd):
+        color, icon = 3447003, "🔵"    # clean run, new images / nginx / Squid / UniFi went live
 
     fields = [
         {"name": "Host", "value": data.get("host") or "N/A", "inline": True},
@@ -823,6 +851,21 @@ def format_host_maintenance(alert):
             fields.append({"name": "Gravity", "value": data["gravity"], "inline": True})
         fields.append({"name": "Podman images updated" if role == "dmzgw" else "Docker images updated",
                        "value": _maint_images(data), "inline": False})
+    if role == "unifi":
+        # main.sh only updates Debian; UniFi OS Server and UniFi Network
+        # update themselves from the UniFi UI, so the report shows their
+        # versions and an "old -> new" line the night after one changed.
+        fields.append({"name": "Controller", "value": data.get("unifi") or "N/A", "inline": False})
+        fields.append({"name": "UniFi OS Server", "value": data.get("uos_version") or "N/A", "inline": True})
+        fields.append({"name": "UniFi Network", "value": data.get("network_version") or "N/A", "inline": True})
+        if data.get("backup"):
+            # The System Backup, pulled by TrueNAS; a failed or missing one
+            # makes the run degraded (so the report pings)
+            fields.append({"name": "Backups", "value": data["backup"][:1024], "inline": False})
+        if data.get("uos_updated"):
+            fields.append({"name": "📡 UniFi OS Server updated", "value": data["uos_updated"], "inline": False})
+        if data.get("network_updated"):
+            fields.append({"name": "📡 UniFi Network updated", "value": data["network_updated"], "inline": False})
     if nginx:
         fields.append({"name": "🌐 nginx updated", "value": nginx, "inline": False})
     if squid:
@@ -867,7 +910,8 @@ def format_host_maintenance(alert):
         fields.append({"name": "🔧 Held packages with an update", "value": value[:1024], "inline": False})
 
     # packages apt-listbugs holds back over an open critical/grave Debian
-    # bug (VPS, dmz-gw); its daily timer releases them once the bug is fixed
+    # bug (every host but pve); its daily timer releases them once the bug
+    # is fixed
     pins = data.get("listbugs_pins", "")
     if pins:
         fields.append({"name": "📌 Held back by apt-listbugs (open critical bug)",
@@ -881,6 +925,8 @@ def format_host_maintenance(alert):
         title += " · nginx updated"
     if squid:
         title += " · Squid updated"
+    if unifi_upd:
+        title += " · UniFi updated"
     return {
         "title": title,
         "color": color,
@@ -1020,6 +1066,64 @@ def format_firewall(alert):
             {"name": "Repeats", "value": f"same connection muted for {FW_MUTE_SECONDS // 60} min",
              "inline": True},
         ],
+        "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
+    }
+
+
+# --- unifi: the UniFi controller's activity log -------------------------
+#
+# Rule IDs are ph0tacular/unifi-wazuh's (unifi/README.md). Only these
+# post; logins, config changes, adoptions and client connects / roams stay
+# in the dashboard. There's no UniFi switch, so the PoE budget rules
+# (100125, 100127) aren't here either. Each entry: (title, embed color,
+# @ or not).
+UNIFI_ALERTS = {
+    "100103": ("ℹ️ UniFi OS event",            3447003,  False),  # blue
+    "100126": ("🔌 AP underpowered",            16753920, True),   # orange
+    "100116": ("🔴 UniFi device offline",       15158332, True),   # red
+    "100131": ("⚠️ UniFi device update failed", 15158332, True),
+    "100153": ("📶 Frequent Wi-Fi disconnects", 15158332, True),
+}
+
+# A UniFi OS event (100103) is anything from the console layer, e.g.
+# "Network has been updated to ...". Its CEF line is malformed, so there's
+# no usable severity; it posts without an @. Console logins (type "admins")
+# stay in the dashboard, like the Network logins (100114).
+UNIFI_OS_SKIP_TYPES = {"admins"}
+
+def format_unifi(alert):
+    """
+    Embed for a UniFi CEF event. Field names are the unifi decoder's
+    (uni_* plus srcip / type / event_id / message); every field is
+    optional, so only those the event carries are shown.
+    """
+    data = alert.get("data", {})
+    rule = alert.get("rule", {})
+    title, color, _ = UNIFI_ALERTS.get(str(rule.get("id")), ("UniFi event", 3447003, False))
+
+    fields = []
+    def add(name, value, inline=True):
+        if value:
+            fields.append({"name": name, "value": str(value)[:1024], "inline": inline})
+
+    add("Event", f"{data.get('type', 'N/A')} (id {data.get('event_id', '?')})")
+    add("Admin", data.get("uni_changeagent"))
+    add("From", data.get("srcip"))
+    add("Via", data.get("uni_accessway"))
+    add("Section", data.get("uni_changedsection"))
+    add("Setting", data.get("uni_changedentry"))
+    device = " · ".join(v for v in (data.get("uni_devname"), data.get("uni_devmodel"),
+                                    data.get("uni_devip")) if v)
+    add("Device", device)
+    client = " · ".join(v for v in (data.get("uni_clientdev"), data.get("uni_clientmac")) if v)
+    add("Client", client)
+    add("Wi-Fi", data.get("uni_ssid"))
+    add("Details", data.get("message"), inline=False)
+
+    return {
+        "title": title,
+        "color": color,
+        "fields": fields,
         "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
     }
 
@@ -1243,18 +1347,20 @@ def main():
                 mention=(MENTION if ping else ""))
 
     # --- host maintenance: nightly report of the Pi-hole VM, wazuh-home,
-    #     the VPS, dmz-gw, nids-home and the Proxmox host (check only), to the
-    #     #maintenance of the host's Discord category
-    #     (falls back to the Vault VM's #maintenance while that webhook
-    #     isn't configured). @ on degraded/fail, when container images
-    #     were updated (Pi-hole VM, dmz-gw), and on an nginx (VPS) or
-    #     Squid (dmz-gw) update, like the Vault VM's report. ---
+    #     the VPS, dmz-gw, nids-home, the Proxmox host (check only) and the
+    #     UniFi controller, to the #maintenance of the host's Discord
+    #     category (falls back to the Vault VM's #maintenance while that
+    #     webhook isn't configured). @ on degraded/fail, when container
+    #     images were updated (Pi-hole VM, dmz-gw), on an nginx (VPS) or
+    #     Squid (dmz-gw) update, and on an automatic UniFi update (UniFi
+    #     controller), like the Vault VM's report. ---
     elif rule.get("id") in ("100511", "100512"):
         channel = f"maintenance-{data.get('role', '')}"
         if "REPLACE_WITH" in WEBHOOKS.get(channel, "REPLACE_WITH"):
             channel = "maintenance"
         ping = (data.get("status") != "ok" or bool(data.get("images_updated"))
-                or bool(data.get("nginx_updated")) or bool(data.get("squid_updated")))
+                or bool(data.get("nginx_updated")) or bool(data.get("squid_updated"))
+                or bool(data.get("uos_updated")) or bool(data.get("network_updated")))
         deliver(channel, format_host_maintenance(alert),
                 mention=(MENTION if ping else ""))
 
@@ -1266,6 +1372,15 @@ def main():
         if "REPLACE_WITH" in WEBHOOKS.get(channel, "REPLACE_WITH"):
             channel = "maintenance"
         deliver(channel, format_conffile(alert))
+
+    # --- unifi: only the rules in UNIFI_ALERTS; @ per UNIFI_ALERTS. A UniFi
+    #     OS console login (type "admins") isn't posted. ---
+    elif str(rule.get("id")) in UNIFI_ALERTS:
+        rule_id = str(rule.get("id"))
+        if rule_id == "100103" and data.get("type", "") in UNIFI_OS_SKIP_TYPES:
+            return
+        ping = UNIFI_ALERTS[rule_id][2]
+        deliver("unifi", format_unifi(alert), mention=(MENTION if ping else ""))
 
     # --- agents: no contact for agents_disconnection_time (rule 504). The
     #     nightly reboots' clean stop/start (506/503) are deliberately not

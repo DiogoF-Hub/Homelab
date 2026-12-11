@@ -27,6 +27,9 @@ if [ -z "${1:-}" ]; then
   echo "  --no-ip         Exclude IP addresses from SANs"
   echo "  --ip <x.x.x.x> Add IP address to SANs (repeatable)"
   echo "  --dns <name>    Add an extra DNS name to SANs (repeatable)"
+  echo "  --key <ec|rsa>  Device key type: ec = ECDSA P-384 (default),"
+  echo "                  rsa = RSA 2048 for devices that only accept RSA"
+  echo "                  (e.g. UniFi OS Server)"
   exit 1
 fi
 
@@ -163,6 +166,7 @@ INCLUDE_TAILNET=true
 INCLUDE_IP=true
 DEVICE_IPS=()
 EXTRA_DNS=()
+KEY_TYPE="ec"
 
 # Disable SANs automatically if suffix is not configured
 if [ -z "$LOCAL_SUFFIX" ]; then
@@ -180,9 +184,24 @@ while [[ $# -gt 0 ]]; do
     --no-ip)       INCLUDE_IP=false;     shift ;;
     --ip)          DEVICE_IPS+=("$2"); INCLUDE_IP=true; shift 2 ;;
     --dns)         EXTRA_DNS+=("$2"); shift 2 ;;
+    --key)         KEY_TYPE="$2"; shift 2 ;;
     *)             echo "Unknown option: $1"; exit 1 ;;
   esac
 done
+
+# Check the key type
+case "$KEY_TYPE" in
+  ec|rsa) ;;
+  *) echo "Unknown key type: $KEY_TYPE (use ec or rsa)"; exit 1 ;;
+esac
+
+# Key usage depends on the key type: an RSA certificate also gets
+# keyEncipherment, which clients expect for RSA keys
+if [ "$KEY_TYPE" = "rsa" ]; then
+  KEY_USAGE="critical, digitalSignature, keyEncipherment"
+else
+  KEY_USAGE="critical, digitalSignature"
+fi
 
 # Check root CA exists
 if [ ! -f "$ROOT_CA_KEY" ] || [ ! -f "$ROOT_CA_CERT" ]; then
@@ -253,15 +272,19 @@ CN = ${DEVICE_HOSTNAME}
 
 [req_ext]
 subjectAltName = @alt_names
-keyUsage = critical, digitalSignature
+keyUsage = ${KEY_USAGE}
 extendedKeyUsage = serverAuth
 
 [alt_names]
 ${SAN_ENTRIES}
 EOF
 
-# === GENERATE KEY (ECDSA P-384) ===
-openssl ecparam -name secp384r1 -genkey -noout -out "$KEY"
+# === GENERATE KEY (ECDSA P-384, or RSA 2048 with --key rsa) ===
+if [ "$KEY_TYPE" = "rsa" ]; then
+  openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEY"
+else
+  openssl ecparam -name secp384r1 -genkey -noout -out "$KEY"
+fi
 
 # === GENERATE CSR ===
 openssl req -new -key "$KEY" -sha384 -out "$CSR" -config "$CONFIG_TMP"
@@ -282,6 +305,11 @@ rm -f "rootCA.srl"
 echo ""
 echo "Certificate generated for: $DEVICE_HOSTNAME"
 echo "Files stored in: $OUT_DIR"
+if [ "$KEY_TYPE" = "rsa" ]; then
+  echo "Key type: RSA 2048"
+else
+  echo "Key type: ECDSA P-384"
+fi
 echo "SANs included:"
 echo "  - $DEVICE_HOSTNAME"
 if $INCLUDE_LOCAL; then

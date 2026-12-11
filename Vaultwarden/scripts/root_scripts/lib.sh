@@ -120,8 +120,14 @@ readonly COMPOSE_DIR="/home/${USER_POD}/$(basename "$ROOT_VAULT_DIR")"
 # ---- age (pinned binary, never auto-updated) ----------------------------
 #
 # To upgrade: run setup-age.sh <version>, then bump AGE_VERSION here.
+#
+# Post-quantum since 2026-12-10: age-recipient.txt holds an age1pq1...
+# recipient (hybrid ML-KEM-768, made with age-keygen >= v1.4.0 on a
+# separate machine). Bundles from before that date were encrypted to the
+# old X25519 key (age1...) and need the old identity to decrypt.
+# verify_age_prereqs warns when the recipient isn't post-quantum.
 
-readonly AGE_VERSION="v1.3.2"
+readonly AGE_VERSION="v1.4.0"
 readonly AGE_TOOLS_DIR="/srv/tools/age"
 readonly AGE_BINARY="${AGE_TOOLS_DIR}/${AGE_VERSION}/age"
 readonly AGE_BINARY_WIN="${AGE_TOOLS_DIR}/${AGE_VERSION}/age.exe"
@@ -136,12 +142,18 @@ readonly AGE_RECIPIENT_FILE="${ROOT_VAULT_DIR}/age-recipient.txt"
 # To upgrade: run setup-minisign.sh <version>, then bump MINISIGN_VERSION
 # here.
 #
+# Post-quantum since 2026-12-10: minisign.key / minisign.pub hold an
+# SLH-DSA key pair (minisign >= 2.0, signatures in .minisig2, which
+# minisign 0.12 and older can't verify; every bundle carries the
+# minisign binary that can). Bundles from before that date carry an
+# Ed25519 .minisig and verify with the old Ed25519 public key.
+#
 # Set SIGN_BACKUPS=false if you haven't set up minisign yet. backup.sh
 # will then skip the signing step and leave the bundle unsigned.
 
 readonly SIGN_BACKUPS=true
 
-readonly MINISIGN_VERSION="0.12"
+readonly MINISIGN_VERSION="2.0.1"
 readonly MINISIGN_TOOLS_DIR="/srv/tools/minisign"
 readonly MINISIGN_BINARY="${MINISIGN_TOOLS_DIR}/${MINISIGN_VERSION}/minisign"
 readonly MINISIGN_BINARY_WIN="${MINISIGN_TOOLS_DIR}/${MINISIGN_VERSION}/minisign.exe"
@@ -155,10 +167,6 @@ readonly MINISIGN_PUBKEY_FILE="${ROOT_VAULT_DIR}/minisign.pub"
 # successful backup so an external monitor can alert if the ping is late.
 
 readonly DEADMAN_URL=""     # e.g. "https://hc-ping.com/<uuid>"
-
-# ---- common file paths used across scripts -----------------------------
-
-readonly DECRYPT_TXT="${ROOT_VAULT_DIR}/DECRYPT.txt"
 
 # =========================================================================
 # exit-code table
@@ -375,6 +383,11 @@ verify_age_prereqs() {
 
     AGE_RECIPIENT=$(grep -m1 '^age1' "$AGE_RECIPIENT_FILE" || true)
     [[ -n "$AGE_RECIPIENT" ]] || fail "no valid age public key (age1...) found in $AGE_RECIPIENT_FILE" 10
+    # age1pq1... = post-quantum hybrid (ML-KEM-768); plain age1... = the
+    # legacy X25519 key, which age v1.4.0+ itself warns about
+    if [[ "$AGE_RECIPIENT" != age1pq1* ]]; then
+        warn "age recipient is a legacy X25519 key, not post-quantum: make a new one with age-keygen >= v1.4.0 (README §Age Key Pair Generation)"
+    fi
     log "age $AGE_VERSION ready, recipient=${AGE_RECIPIENT:0:20}..."
 }
 

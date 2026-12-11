@@ -115,7 +115,8 @@ Proxmox starts the VMs set to *Start at boot* in ascending order and shuts them 
 | 2 | Pi-hole VM | 30 s | DNS for the LAN and the other internal VLANs |
 | 3 | dmz-gw | 30 s | the Vault VM's DNS and Squid, so it must be up before the Vault VM |
 | 4 | wazuh-home | 60 s | the SIEM is up before the Vault VM, so the Vault VM's boot events arrive right away |
-| 5 | Vault VM | 30 s | needs dmz-gw; on shutdown it stops first, while its DNS and proxy are still up |
+| 5 | Vault VM | 30 s | needs dmz-gw; on shutdown it stops first of these five, while its DNS and proxy are still up |
+| 6 | UniFi controller | none | nothing depends on it, so last up and first down (set 2026-11-30) |
 
 Every VM keeps the default shutdown timeout (180 s) before Proxmox forces it off. VMs that don't start at boot have no order. A new VM that starts at boot gets its own place in this table.
 
@@ -185,8 +186,8 @@ OPNsense lets `PVE` reach wazuh-home on 1514 and 1515 (`Wazuh_Agent_Ports`). Che
 pve-home mounts nothing: TrueNAS pulls the nightly log from `/srv/logs` as
 `fetcher`, the same way as from every VM.
 
-- `fetcher`: no password, not in the `users` group, key line
-  `from="<truenas-ip>",restrict ssh-ed25519 ...` in
+- `fetcher`: password locked, not in the `users` group, key line
+  `from="<truenas-ip>",restrict ecdsa-sha2-nistp521 ...` in
   `/home/fetcher/.ssh/authorized_keys`.
 - [`sshd_config-pve`](sshd_config-pve) is `/etc/ssh/sshd_config`: Proxmox's
   own file edited in place: port 2222 like every other host, root by key
@@ -195,6 +196,15 @@ pve-home mounts nothing: TrueNAS pulls the nightly log from `/srv/logs` as
   `Match User fetcher` block at the end (SFTP only, no forwarding).
   `/root/.ssh/authorized_keys` holds the admin key plus Proxmox's own
   `root@pve-home` RSA key (the host's key for SSH to itself; keep it).
+  It's a link into `/etc/pve/priv/`: edit it with `cat > /root/.ssh/authorized_keys`
+  (writes through the link), never `sed -i`, which would replace the link
+  with a plain file.
+- Post-quantum since 2026-12-10, like every host (root README, *SSH on every
+  host*): ML-KEM / sntrup761 key exchange only, P-384 host key only, ECDSA
+  P-521 login keys only. Checked first that nothing Proxmox needs uses SSH
+  here: single node (no `corosync.conf`), storage only `dir` + `zfspool`, no
+  replication jobs. So the `root@pve-home` RSA key is refused now; it only
+  matters if this ever becomes a cluster, then allow `rsa-sha2-512` again.
 - At the move to the management VLAN (2026-11-28) only `PVE_HOST` in
   TrueNAS's `truenas-script.env` (and its known host key) changed; the
   firewall rule for TrueNAS to the host (2222) uses the `PVE` alias.

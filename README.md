@@ -28,7 +28,7 @@ Homelab/
 │   ├── .env.template
 │   ├── README.md
 │   ├── REBUILD.md
-│   ├── DECRYPT.txt
+│   ├── RESTORE.md
 │   ├── ideas.md
 │   ├── docker-compose.public-dns01.yml       # WHAT I RUN: direct host ports 80+443 + ACME DNS-01, paired with the edge VPS in Vaultwarden/vps/ (TCP passthrough + PROXY protocol)
 │   ├── docker-compose.public-http01.yml      # reference only, not running it: direct host ports 80+443 + ACME HTTP-01
@@ -63,7 +63,7 @@ Homelab/
 │   ├── wazuh-home/                           # Targets the wazuh-home VM (Wazuh manager) + the sidecars on dmz-gw and the Vault VM; full layout in its README
 │   │   ├── README.md
 │   │   ├── UPGRADE.md                        # Wazuh upgrade: manager first, then the agents (all apt-held)
-│   │   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/   # one folder per pipeline: manager rules + agent localfiles
+│   │   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/ unifi/   # one folder per pipeline: manager rules + agent localfiles
 │   │   ├── manager/ integrations/ retention/ # manager-wide config, the Discord integrator, index retention
 │   │   ├── scripts/                          # nightly main.sh + upgrade-wazuh.sh (manager host)
 │   │   ├── host-hardening/                   # wazuh-home hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
@@ -112,7 +112,8 @@ Homelab/
 │   ├── disable.conf                          # silenced SPAN-artifact SIDs
 │   ├── suricata-offload-eth0.service         # NIC offloads off on the capture port
 │   ├── logrotate-suricata, evebox.yaml       # rename + reopen rotation, EveBox (TLS, auth)
-│   ├── agent-localfile.xml, eeprom-config.txt # eve.json to Wazuh, NVMe-first boot order
+│   ├── agent-localfile.xml, eeprom-config.txt # eve.json to Wazuh (stats lines skipped), NVMe-first boot order
+│   ├── nm-dispatcher-dhcp-ntp.sh             # NTP server from the DHCP lease into timesyncd
 │   ├── host-hardening/                       # the Pi's own hardening files, as deployed
 │   ├── main.sh                               # nightly update (EEPROM check, reboot only if needed)
 │   ├── root_crontab.txt
@@ -131,6 +132,16 @@ Homelab/
 │   ├── root_crontab.txt
 │   └── pve-overview                          # one-shot host + VM resource snapshot (run as root on the host)
 │
+├── unifi/                                    # unifi-home: UniFi OS Server VM (controller for the access points)
+│   ├── README.md                             # VM, ports, updates, clean shutdown, cert, backups, hardening, agent, pull
+│   ├── channel-plan.svg                      # picture for the README: 5 GHz channels vs the weather radar band
+│   ├── main.sh                               # nightly update (Debian only; reports the UniFi versions) + UniFi backups
+│   ├── backup.env.example                    # template: the svc-backup login main.sh downloads the System Backup with
+│   ├── root_crontab.txt, logrotate-maint-status
+│   ├── agent-localfile.xml                   # fail2ban.log + the nightly status line to Wazuh
+│   ├── uosserver-stop-order.conf             # drop-in: the container stops before the uosserver user's systemd
+│   └── host-hardening/                       # the VM's own hardening files, as deployed
+│
 └── Tailscale Windows VPN on demand/
     └── README.md                             # migrated to a dedicated repo (read-only reference)
 ```
@@ -146,9 +157,10 @@ Runs on a **dedicated Debian 13 VM in Proxmox**, alone in its own VLAN (VLAN 25)
 * **Features**
 
   * Network-wide ad and tracker blocking
-  * DNS-over-HTTPS (DoH) to Cloudflare Family via `adguard/dnsproxy`, bound to loopback only so it can't be reached off-box
+  * DNS-over-HTTPS (DoH) to Quad9 via `adguard/dnsproxy`, bound to loopback only so it can't be reached off-box
+  * SafeSearch forced on Google, Bing and DuckDuckGo with CNAME records
   * HTTPS-only web interface on port 443
-  * Fully env-configured through `FTLCONF_*`: local DNS records, reverse servers (conditional forwarding) back to OPNsense Unbound, wpad sinkholing, `bogusPriv`, and the reply-host settings that make `pi.hole` resolve over Tailscale
+  * Fixed settings as `FTLCONF_*` in the compose (upstream, HTTPS port, NTP off, SafeSearch, the reply-host settings that make `pi.hole` resolve over Tailscale); the ones edited now and then (local DNS records, wpad sinkholing, reverse servers back to OPNsense Unbound, `bogusPriv`) are set in the web UI and listed in the Pi-hole README
   * Custom blocklists, manual domain blocking, and a cookie-consent platform whitelist to prevent banner breakage
 * **Scripts**
 
@@ -188,7 +200,7 @@ Self-hosted password manager running on a **dedicated Debian 13 VM in Proxmox**,
   * `scripts/poduser_scripts/start-containers.sh` runs at `@reboot` to bring the stack back up
   * `scripts/truenas_scripts/truenas-script.sh` runs on the TrueNAS host to pull backups + logs and push them to Hetzner
 
-See [`Vaultwarden/README.md`](./Vaultwarden/README.md) for the full deployment, log-pipeline, and firewall documentation, [`Vaultwarden/REBUILD.md`](./Vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`Vaultwarden/DECRYPT.txt`](./Vaultwarden/DECRYPT.txt) for backup-restore instructions.
+See [`Vaultwarden/README.md`](./Vaultwarden/README.md) for the full deployment, log-pipeline, and firewall documentation, [`Vaultwarden/REBUILD.md`](./Vaultwarden/REBUILD.md) for the VM rebuild procedure, and [`Vaultwarden/RESTORE.md`](./Vaultwarden/RESTORE.md) for backup-restore instructions.
 
 ---
 
@@ -256,15 +268,58 @@ During a shutdown systemd stops everything, and services with no order between t
 | **Pi-hole VM** | [`PiHole/pihole-shutdown.service`](PiHole/pihole-shutdown.service) | `docker compose down`, before Docker stops (install: [`PiHole/README.md`](PiHole/README.md) step 6) |
 | **dmz-gw** | [`Vaultwarden/dmz-gw/dmzgw-shutdown.service`](Vaultwarden/dmz-gw/dmzgw-shutdown.service) | `podman-compose down` as `poduser`, before poduser's systemd stops (install: [`dmz-gw/README.md`](Vaultwarden/dmz-gw/README.md)) |
 | **wazuh-home** | [`wazuh-home/shutdown/after-indexer.conf`](Vaultwarden/wazuh-home/shutdown/after-indexer.conf) | drop-in: the indexer stops last (install: [`wazuh-home/README.md`](Vaultwarden/wazuh-home/README.md)) |
+| **UniFi controller** | [`unifi/uosserver-stop-order.conf`](unifi/uosserver-stop-order.conf) | drop-in: `uosserver.service` (Ubiquiti's) stops the container before the uosserver user's systemd would kill it (install: [`unifi/README.md`](unifi/README.md#clean-shutdown)) |
 | **TrueNAS** | none | TrueNAS stops its own services and pool cleanly. Don't add files to its `/etc`, updates wipe them |
 
 They run on every normal shutdown or reboot, the nightly ones included. Never on Proxmox's **Stop** button (that's pulling the plug), and never with a forced `reboot -f`. Never `systemctl stop` or `restart` a hook by hand: that runs its `down`.
 
 ### 3. Start/shutdown order on the Proxmox host
 
-Each VM that starts at boot has its place in Proxmox's start order, so a VM only starts once the VMs it needs are up (TrueNAS first, then the Pi-hole VM, dmz-gw, wazuh-home, and the Vault VM last), and shutdown runs the other way round. The table, the reasons and the commands are in [`proxmox/README.md`](proxmox/README.md#vm-start-and-shutdown-order).
+Each VM that starts at boot has its place in Proxmox's start order, so a VM only starts once the VMs it needs are up (TrueNAS first, then the Pi-hole VM, dmz-gw, wazuh-home, the Vault VM, and the UniFi controller last), and shutdown runs the other way round. The table, the reasons and the commands are in [`proxmox/README.md`](proxmox/README.md#vm-start-and-shutdown-order).
 
 ---
+
+## 🔐 SSH on every host (post-quantum, since 2026-12-10)
+
+After the NSA's December 2026 post-quantum advisory (it flags every elliptic curve except P-384 and P-521, and EdDSA, so Ed25519 too), every Linux host got the same three lines in its `sshd_config` (each host's copy is in its folder, e.g. [`Vaultwarden/vps/sshd_config-vps`](Vaultwarden/vps/sshd_config-vps)):
+
+| What | Setting | Why |
+|---|---|---|
+| Key exchange | `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com` | Post-quantum only, so a session recorded today can't be decrypted later. Termius uses ML-KEM; TrueNAS (OpenSSH 9.2) only knows sntrup761, under its `@openssh.com` name. |
+| Host key | `HostKey /etc/ssh/ssh_host_ecdsa384_key` + `HostKeyAlgorithms ecdsa-sha2-nistp384` | The server proves who it is with a P-384 key only. The stock RSA, P-256 and Ed25519 key files stay in `/etc/ssh` but are never offered. |
+| Login keys | `PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521` | Admin and fetcher keys are ECDSA P-521, one pair per host, made in Termius (fetcher keys without a passphrase). An Ed25519 key can't come back by accident. |
+
+* **Admin key:** added with Termius's *Export to host*, before the host's new `sshd_config` goes in (the export logs in with the old key).
+* **Fetcher key:** public half in `/home/fetcher/.ssh/authorized_keys` as `from="<truenas-ip>",restrict ecdsa-sha2-nistp521 ...` (the VPS only `restrict`: the home IP behind CGNAT changes), private half on TrueNAS as `/root/.ssh/fetcher_<host>_ecdsa521` (600), named in `truenas-script.env`. `fetcher`'s password is locked on every host (`passwd -l`); key logins keep working because with `UsePAM yes` sshd leaves the lock check to PAM, which only looks at expiry.
+* **TrueNAS learns each new host key by hand, never by a blind accept:** `ssh-keygen -R "[<host>]:<port>"`, then the host's `ssh_host_ecdsa384_key.pub` line appended to `/root/.ssh/known_hosts` as `[<host>]:<port> ecdsa-sha2-nistp384 AAAA...`. Termius asks once per device: compare with `ssh-keygen -lf /etc/ssh/ssh_host_ecdsa384_key.pub` on the host.
+* **Rebuilding a host:** create the host key before sshd first starts with this config, or it won't start: `sudo ssh-keygen -t ecdsa -b 384 -N '' -C root@<host> -f /etc/ssh/ssh_host_ecdsa384_key`.
+* **Check every pull from TrueNAS in one go** (each fetcher with only its own key):
+  `bash -c '. /root/truenas-script.env; for p in VM VPS DMZGW WAZUH PIHOLE NIDS PVE UNIFI; do u=${p}_USER h=${p}_HOST o=${p}_PORT k=${p}_SSH_KEY; if echo bye | sftp -o IdentitiesOnly=yes -b - -P "${!o}" -i "${!k}" "${!u}@${!h}" >/dev/null 2>&1; then echo "OK $p"; else echo "FAIL $p"; fi; done'`
+
+Exceptions: Proxmox keeps its own `root@pve-home` RSA key in `authorized_keys` (refused by the setting above; only a cluster would use it). UniFi's device SSH key is RSA-4096, because the controller only takes `ssh-rsa` or `ssh-ed25519`. The Hetzner Storage Box keeps its Ed25519 key: it has no SSH settings to change. OPNsense's own SSH is set in its web UI and also offers a post-quantum ML-DSA-44 host key, see [`opnsense/README.md`](opnsense/README.md#ssh-post-quantum-since-2026-12-10). TrueNAS's own SSH is below.
+
+### TrueNAS's own SSH
+
+TrueNAS (25.04, OpenSSH 9.2) rebuilds its `sshd_config` and writes its host keys from its own database at every start, so everything is set in the web UI (**System > Services > SSH**, **Credentials > Users > root**), never in the files:
+
+| Setting | Value | Why |
+|---|---|---|
+| TCP Port | `2222` | the same port as every host |
+| Password Login Groups | empty | with `root` in it, root could log in with a password (a `Match Group` block), even with password authentication off |
+| Allow Password Authentication | off | |
+| Weak Ciphers | empty | it had `NONE` (no encryption for bulk data) and `AES128-CBC`. The GUI shows a stored `NONE` as "None", which looks like an empty field: check with `midclt call ssh.config`, clear with `midclt call ssh.update '{"weak_ciphers": []}'` |
+| Auxiliary Parameters | see below | appended to the generated file (no `Match` block left, so they apply to everything) |
+| root > Authorized Keys | the Termius ECDSA P-521 key | TrueNAS writes `/root/.ssh/authorized_keys` from this field, so Termius's *Export to host* would be overwritten |
+
+```
+KexAlgorithms sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp521,ecdh-sha2-nistp384
+HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256
+PubkeyAcceptedAlgorithms ecdsa-sha2-nistp521
+```
+
+* **Key exchange:** OpenSSH 9.2 has no ML-KEM, and Termius has no sntrup761 (with only sntrup761 its handshake fails with "Unable to exchange encryption keys"). So sntrup761 stays for OpenSSH clients and Termius falls back to ECDH on P-521 / P-384, the curves the advisory accepts. Not post-quantum for Termius until a TrueNAS update brings OpenSSH 9.9 or newer: then swap the line for the hosts' `mlkem768x25519-sha256,...`.
+* **Host key:** RSA-3072 (`SHA256:PIOJvhEh...`), not flagged by the advisory. A hand-made P-384 key would be overwritten from the database at the next start, and a separate file in `/etc` doesn't survive a TrueNAS update (sshd would then have no host key and not start).
+* **Check** (TrueNAS shell): `sshd -T | grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|ciphers) '`
 
 ## 🔔 Monitoring and Discord alerts
 
@@ -308,6 +363,8 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | dmz-gw | #maintenance | dmz-gw's nightly report: gravity, Podman images, APT, the Squid checks, reboot or containers restarted. |
 | NIDS | #maintenance | the Suricata sensor's nightly report: APT, reboot, the Pi's bootloader EEPROM. |
 | PVE | #maintenance | the Proxmox host's nightly **check**: which packages are waiting for a manual upgrade in the GUI, a held `wazuh-agent` with a newer version, and whether an installed kernel still needs a reboot. |
+| UniFi | #maintenance | the UniFi controller's nightly report: APT, reboot, whether the controller answers, the UniFi OS Server and UniFi Network versions, `old → new` after one of their automatic updates, and the two nightly UniFi backups (an @ if one failed). |
+| UniFi | #unifi | the controller's activity log, five events only: an @ when a device goes offline, an update fails, an AP is underpowered or a client keeps getting disconnected; UniFi OS events (e.g. an update) post without an @. |
 
 Maintenance colours: 🟢 OK, 🔵 OK with updated container images, 🟠 degraded (finished, but something went wrong), 🔴 failed (the run stopped early, the message says at which step).
 

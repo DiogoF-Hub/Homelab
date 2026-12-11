@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="300" viewBox="0 0 680 300" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>UniFi 5 GHz channel plan and the weather radar band</title>
+<text x="522.5" y="16" text-anchor="middle" font-size="12" fill="#E24B4A">Weather radar band</text>
+<rect x="485" y="40" width="75" height="166" fill="#E24B4A" fill-opacity="0.15"/>
+<rect x="485" y="40" width="75" height="8" fill="#E24B4A" fill-opacity="0.6"/>
+<text x="485" y="34" text-anchor="end" font-size="12" fill="#888780">5600</text>
+<text x="560" y="34" text-anchor="start" font-size="12" fill="#888780">5650 MHz</text>
+<text x="8" y="91" dominant-baseline="central" font-size="12" fill="#888780">20 MHz</text>
+<text x="8" y="131" dominant-baseline="central" font-size="12" fill="#888780">40 MHz</text>
+<text x="8" y="171" dominant-baseline="central" font-size="12" fill="#888780">80 MHz</text>
+<text x="310" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#888780">…</text>
+<rect x="61" y="76" width="28" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="75.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">36</text>
+<rect x="91" y="76" width="28" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="105.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">40</text>
+<rect x="121" y="76" width="28" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="135.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">44</text>
+<rect x="151" y="76" width="28" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="165.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">48</text>
+<rect x="181" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="195.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">52</text>
+<rect x="211" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="225.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">56</text>
+<rect x="241" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="255.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">60</text>
+<rect x="271" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="285.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">64</text>
+<rect x="321" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="335.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">100</text>
+<rect x="351" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="365.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">104</text>
+<rect x="381" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="395.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">108</text>
+<rect x="411" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="425.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">112</text>
+<rect x="441" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="455.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">116</text>
+<rect x="471" y="76" width="28" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="485.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">120</text>
+<rect x="501" y="76" width="28" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="515.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">124</text>
+<rect x="531" y="76" width="28" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="545.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">128</text>
+<rect x="561" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="575.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">132</text>
+<rect x="591" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="605.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">136</text>
+<rect x="621" y="76" width="28" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="635.0" y="91" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">140</text>
+<rect x="61" y="116" width="58" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="90.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">36+40</text>
+<rect x="121" y="116" width="58" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="150.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">44+48</text>
+<rect x="181" y="116" width="58" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="210.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">52+56</text>
+<rect x="241" y="116" width="58" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="270.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">60+64</text>
+<rect x="321" y="116" width="58" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="350.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">100+104</text>
+<rect x="381" y="116" width="58" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="410.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">108+112</text>
+<rect x="441" y="116" width="58" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="470.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">116+120</text>
+<rect x="501" y="116" width="58" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="530.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">124+128</text>
+<rect x="561" y="116" width="58" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="590.0" y="131" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">132+136</text>
+<rect x="61" y="156" width="118" height="30" rx="4" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/><text x="120.0" y="171" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#042C53">36-48</text>
+<rect x="181" y="156" width="118" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="240.0" y="171" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">52-64</text>
+<rect x="321" y="156" width="118" height="30" rx="4" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/><text x="380.0" y="171" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#04342C">100-112</text>
+<rect x="441" y="156" width="118" height="30" rx="4" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/><text x="500.0" y="171" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#501313">116-128</text>
+<rect x="60" y="226" width="14" height="14" rx="3" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/>
+<text x="82" y="233" dominant-baseline="central" font-size="12" fill="#888780">No radar check</text>
+<rect x="250" y="226" width="14" height="14" rx="3" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/>
+<text x="272" y="233" dominant-baseline="central" font-size="12" fill="#888780">1-minute radar check</text>
+<rect x="440" y="226" width="14" height="14" rx="3" fill="#F7C1C1" stroke="#A32D2D" stroke-width="0.5"/>
+<text x="462" y="233" dominant-baseline="central" font-size="12" fill="#888780">10-minute check: excluded</text>
+<text x="340" y="272" text-anchor="middle" font-size="12" fill="#888780">116 is fine alone, but every wider block that contains it also contains 120</text>
+</svg>

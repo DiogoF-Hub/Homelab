@@ -1,7 +1,8 @@
 <!--
   Wazuh <localfile> for the nightly maintenance status line written by
   main.sh on the LAN Pi-hole VM, wazuh-home, dmz-gw, nids-home, the edge
-  VPS and the Proxmox host. Not for the Vault VM, which has
+  VPS, the Proxmox host and the UniFi controller (there, inside
+  unifi/agent-localfile.xml). Not for the Vault VM, which has
   vault-maint-agent.localfile.xml.
 
   Append to /var/ossec/etc/ossec.conf on that host, then restart:

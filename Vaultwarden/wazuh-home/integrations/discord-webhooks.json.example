@@ -13,6 +13,8 @@
   "maintenance-dmzgw": "https://discord.com/api/webhooks/REPLACE_WITH_DMZGW_MAINTENANCE_WEBHOOK",
   "maintenance-nids": "https://discord.com/api/webhooks/REPLACE_WITH_NIDS_MAINTENANCE_WEBHOOK",
   "maintenance-pve": "https://discord.com/api/webhooks/REPLACE_WITH_PVE_MAINTENANCE_WEBHOOK",
+  "maintenance-unifi": "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_MAINTENANCE_WEBHOOK",
+  "unifi": "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_WEBHOOK",
   "mention": "<@REPLACE_WITH_YOUR_DISCORD_USER_ID>",
   "modsec_targets": {
     "vault.example.com": "🔐 Vaultwarden",

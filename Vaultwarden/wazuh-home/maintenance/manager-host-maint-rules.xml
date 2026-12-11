@@ -1,6 +1,7 @@
 <!--
   wazuh-home (manager): rules for the nightly maintenance report of the
-  other hosts (Pi-hole VM, wazuh-home itself, edge VPS, Proxmox host). The Vault VM keeps
+  other hosts (Pi-hole VM, wazuh-home itself, edge VPS, dmz-gw, nids-home, Proxmox host,
+  UniFi controller). The Vault VM keeps
   its own, richer pipeline (manager-maint-rules.xml, 100500-100502).
 
   Append inside /var/ossec/etc/rules/local_rules.xml on the manager.

@@ -1,7 +1,12 @@
 <!-- Suricata IDS - eve.json ingestion (nids-home) -->
+<!-- The stats lines (every 8 s, about 456 fields) are skipped: Wazuh's JSON
+     decoder takes 256 fields, so each one logged 200 "Too many fields for
+     JSON decoder" errors on the manager (2.1 million a day). EveBox still
+     reads them from eve.json. -->
 <ossec_config>
   <localfile>
     <log_format>json</log_format>
     <location>/var/log/suricata/eve.json</location>
+    <ignore type="PCRE2">"event_type":"stats"</ignore>
   </localfile>
 </ossec_config>

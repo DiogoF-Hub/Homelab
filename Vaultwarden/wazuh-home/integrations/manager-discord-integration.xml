@@ -38,11 +38,19 @@
                posted to #config-files with an @ (to #maintenance while
                no "conffile" webhook is configured).
     - host maintenance: rules 100511 (ok) + 100512 (degraded/fail), the
-               nightly report of the Pi-hole VM, wazuh-home, the VPS and
-               the Proxmox host (check only). Posted to the #maintenance of
-               each host's Discord category (webhook keys
-               maintenance-pihole / -wazuh / -vps / -pve), @ on
-               degraded/fail or updated Pi-hole images.
+               nightly report of the Pi-hole VM, wazuh-home, the VPS,
+               dmz-gw, nids-home, the Proxmox host (check only) and the
+               UniFi controller. Posted to the #maintenance of each host's
+               Discord category (webhook keys maintenance-pihole / -wazuh /
+               -vps / -dmzgw / -nids / -pve / -unifi), @ on degraded/fail,
+               updated container images, or an nginx, Squid or UniFi update.
+    - unifi  : the UniFi controller's activity log (rules by
+               ph0tacular/unifi-wazuh, ../unifi/README.md). Only the rules listed in the
+               block (UniFi OS event, AP underpowered, device offline,
+               update failed, a client kicked off over and over); the
+               script's UNIFI_ALERTS gives each a title. All get an @,
+               except a UniFi OS event (console logins not posted at
+               all). Posted to #unifi.
     - agents : rule 504 (Wazuh agent disconnected: no contact for 15 min).
                506 / 503 (clean stop / start at every reboot) are left
                out on purpose. Posted to #agents with an @.
@@ -107,6 +115,12 @@
   <integration>
     <name>custom-discord</name>
     <rule_id>100511,100512</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+
+  <integration>
+    <name>custom-discord</name>
+    <rule_id>100103,100116,100126,100131,100153</rule_id>
     <alert_format>json</alert_format>
   </integration>
 

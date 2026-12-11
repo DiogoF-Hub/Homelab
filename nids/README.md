@@ -124,6 +124,21 @@ Security model, two interfaces with opposite properties:
   since 2026-11-28), where OPNsense only lets it reach the Pi-hole, NTP and
   the internet on 80/443.
 
+**Time from the DHCP lease (since 2026-12-02).** The Pi has no clock battery,
+so it depends fully on NTP. OPNsense offers its own address in the lease
+(`ntp_servers = 192.168.30.1`, chrony with NTS), but NetworkManager doesn't
+pass that on to `systemd-timesyncd`, which then asked the Debian pool, blocked
+by the SIEM VLAN rules: the clock ran about 6 minutes behind, and so did every
+Suricata event in Wazuh. [`nm-dispatcher-dhcp-ntp.sh`](nm-dispatcher-dhcp-ntp.sh)
+(`/etc/NetworkManager/dispatcher.d/50-dhcp-ntp`, 755 root:root) copies the
+lease's NTP servers into `/run/systemd/timesyncd.conf.d/nm-eth1.dhcp.conf` at
+every lease, the same way dhcpcd does it on wazuh-home. Check:
+
+```bash
+timedatectl | grep synchronized
+systemctl status systemd-timesyncd | grep Status   # Contacted time server 192.168.30.1
+```
+
 ## Boot from NVMe
 
 The NVMe sits on the HAT, so it shows up as `/dev/nvme0n1` on the running
@@ -392,14 +407,22 @@ real client IP of every probe against the Vault VM (below).
 The `eve.json` block:
 
 ```xml
-<!-- Suricata IDS - eve.json ingestion (nids-home) -->
 <ossec_config>
   <localfile>
     <log_format>json</log_format>
     <location>/var/log/suricata/eve.json</location>
+    <ignore type="PCRE2">"event_type":"stats"</ignore>
   </localfile>
 </ossec_config>
 ```
+
+The `ignore` line (since 2026-12-02) keeps Suricata's `stats` lines out of
+Wazuh. Suricata writes one every 8 s with about 456 fields, and Wazuh's JSON
+decoder takes 256, so each one logged 200 "Too many fields for JSON decoder"
+errors in the manager's `ossec.log` (about 2.1 million a day, since at
+least 2026-11-26) and was dropped anyway. EveBox reads `eve.json` directly, so it still
+gets them, and `stats.log` (used for the drop checks above) is a separate
+output.
 
 Check: `ossec.log` shows `Analyzing file: '/var/log/suricata/eve.json'`, and
 Threat Hunting with `rule.groups: suricata` shows the events. Wazuh applies
@@ -650,6 +673,7 @@ Every config above is also a file in this folder, as it is on the Pi:
 | [`disable.conf`](disable.conf) | `/etc/suricata/disable.conf` |
 | [`logrotate-suricata`](logrotate-suricata) | `/etc/logrotate.d/suricata` |
 | [`agent-localfile.xml`](agent-localfile.xml) | the Suricata block at the end of `/var/ossec/etc/ossec.conf` |
+| [`nm-dispatcher-dhcp-ntp.sh`](nm-dispatcher-dhcp-ntp.sh) | `/etc/NetworkManager/dispatcher.d/50-dhcp-ntp` (755 root:root) |
 | [`evebox.yaml`](evebox.yaml) | `/etc/evebox/evebox.yaml` |
 | [`eeprom-config.txt`](eeprom-config.txt) | output of `sudo rpi-eeprom-config` |
 | [`main.sh`](main.sh), [`root_crontab.txt`](root_crontab.txt) | `/root/nids/main.sh`, root's crontab |
@@ -660,6 +684,7 @@ Every config above is also a file in this folder, as it is on the Pi:
 |---|---|
 | `/etc/suricata/suricata.yaml` | main config: Vault VM traffic only |
 | `/etc/suricata/suricata.yaml.old` | stock backup |
+| `/etc/NetworkManager/dispatcher.d/50-dhcp-ntp` | NTP server from the DHCP lease into timesyncd |
 | `/etc/suricata/disable.conf` | disabled SIDs |
 | `/var/lib/suricata/rules/suricata.rules` | merged ET Open ruleset |
 | `/var/log/suricata/eve.json`, `fast.log`, `stats.log` | events, one-line alerts, engine counters |
@@ -677,6 +702,7 @@ Every config above is also a file in this folder, as it is on the Pi:
 - [x] Mirror port can't send into the network (done 2026-11-28): the MS308E has no "allow ingress" switch, so port 3 is alone in the dead VLAN 999 instead.
 - [x] Management NIC in the SIEM VLAN (done 2026-11-28), next to wazuh-home: the agent reaches the manager without crossing the firewall, and no LAN device can reach the sensor. Own egress rule for apt (Raspberry Pi OS uses port 80); `suricata-update` uses 443.
 - [x] Host hardening, the same set as the VMs (the Wazuh CIS Debian 13 benchmark gave 43%): done: modules, io_uring, sudo, `/dev/shm`, radios, tools, sshd on 2222 + fail2ban, `fetcher`, logs to `/srv/logs` + the TrueNAS pull, UFW, Tailscale removed.
+- [x] After the next reboot: check that `/run/systemd/timesyncd.conf.d/nm-eth1.dhcp.conf` came back by itself (checked 2026-12-08, after a Pi firmware update reboot: the file was there and timesyncd synced to 192.168.30.1).
 - [ ] Weekly `suricata-update` timer (plus a reload): rules have only been updated by hand.
 - [ ] Discord threshold for Suricata alerts: only level 12 and up.
 - [ ] SSDP false positive (SID 2019102, a Windows PC's UPnP discovery), low volume.

@@ -25,7 +25,7 @@ HTTPS Generator/
 | Component | Algorithm | Details |
 |-----------|-----------|---------|
 | Root CA key | ECDSA P-384 | Equivalent to ~RSA 7680-bit |
-| Device key | ECDSA P-384 | Smaller and faster than RSA |
+| Device key | ECDSA P-384 (default), or RSA 2048 with `--key rsa` | ECDSA is smaller and faster; RSA only for devices that refuse ECDSA keys |
 | Signature hash | SHA-384 | Matches P-384 curve strength |
 | Root CA validity | 20 years (7300 days) | Long-lived to avoid re-trusting on devices |
 | Device cert validity | 825 days | iOS maximum for TLS certificates |
@@ -113,6 +113,7 @@ If files already exist, the script will ask before overwriting.
 | `--no-ip` | Exclude IP addresses from the SAN list |
 | `--ip <x.x.x.x>` | Add an IP address to the SAN (repeatable) |
 | `--dns <name>` | Add an extra DNS name to the SAN (repeatable), e.g. `pi.hole` |
+| `--key <ec\|rsa>` | Device key type: `ec` = ECDSA P-384 (default), `rsa` = RSA 2048. Use `rsa` for devices that only accept RSA keys, e.g. UniFi OS Server, which silently replaces an ECDSA pair with its own self-signed one |
 
 If a suffix was left empty during setup, the corresponding SAN is disabled automatically (no need for `--no-local` or `--no-tailnet`).
 
@@ -139,6 +140,9 @@ If a suffix was left empty during setup, the corresponding SAN is disabled autom
 
 # Hostname only, no extras
 ./generate_cert.sh server01 --no-local --no-tailnet
+
+# RSA key for a device that refuses ECDSA (UniFi OS Server)
+./generate_cert.sh unifi-home --no-tailnet --ip 192.168.20.11 --key rsa
 ```
 
 ---
@@ -149,7 +153,7 @@ Each device gets its own folder inside `certs/`:
 
 ```
 certs/<device-hostname>/
-├── key.pem        # Private key (ECDSA P-384)
+├── key.pem        # Private key (ECDSA P-384, or RSA 2048 with --key rsa)
 ├── cert.pem       # Signed device certificate
 ├── combined.pem   # Certificate + key (useful for Caddy or Nginx)
 ```
