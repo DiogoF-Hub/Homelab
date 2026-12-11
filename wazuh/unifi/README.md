@@ -44,7 +44,20 @@ There's no UniFi gateway here (OPNsense is the router), so the traffic, IPS, fir
 
 ### 1. UniFi: send the activity log
 
-Settings → CyberSecure → Traffic Logging → **Activity Logging (Syslog)** = **SIEM Server**: all Contents categories, Server Address `192.168.30.2`, Port `5140`, Apply. The page says it needs a UniFi gateway; the controller's own events are sent anyway (tested 2026-12-02: a UI login gave event 544 "Network Accessed").
+**Settings → CyberSecure → Traffic Logging**:
+
+| Field | Value |
+|---|---|
+| Activity Logging (Syslog) | **SIEM Server** |
+| Contents | all 12 categories: Admin Activity, Clients, Critical, Devices, Security Detections, Triggers, Updates, VPN, Firewall Default Policy, Access Points, Switches, Gateway |
+| Debug Logs | unchecked |
+| Server Address | `192.168.30.2` (wazuh-home) |
+| Port | `5140` (its own rsyslog input; 514 is OPNsense's) |
+| Netconsole | unchecked |
+| Data Retention, Logging Levels | Auto (the default) |
+| SNMP Monitoring | both versions unchecked |
+
+**Apply**. The page says these settings need a UniFi gateway; the controller's own events are sent anyway (tested 2026-12-02: a UI login gave event 544 "Network Accessed").
 
 ### 2. OPNsense and UFW
 

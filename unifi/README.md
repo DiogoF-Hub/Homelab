@@ -1,6 +1,6 @@
 # UniFi controller (unifi-home)
 
-A Debian 13 VM in the management VLAN (20) running **UniFi OS Server**, Ubiquiti's self-hosted controller, for the U7 access points. Adopted APs keep working when the controller is down; it's needed for changes, stats and adoption.
+A Debian 13 VM in the management VLAN (20) running **UniFi OS Server**, Ubiquiti's self-hosted controller, for the U7 access points. Adopted APs keep working when the controller is down; it's needed for changes, stats and adoption. Its activity log goes to Wazuh as CEF syslog (UDP 5140), see [Wazuh: agent and syslog](#wazuh-agent-and-syslog).
 
 ## VM
 
@@ -27,6 +27,7 @@ Debian netinst, guided partitioning (one partition + swap), only SSH server and 
 | APs | `U7_PRO_1` / `U7_PRO_2` (`.31` / `.32`), in `MGMT_Internet_Hosts` so they can download firmware; they still can't reach other private ranges (the RFC1918 block comes first) |
 | DNS, NTP | the VLANMGMT rules every VLAN 20 host uses |
 | Wazuh agent | `MGMT_Wazuh_Agents` (`PVE`, `UNIFI`) is the source of the VLANMGMT agent rule |
+| Syslog to Wazuh | VLANMGMT rule `UNIFI` → `WAZUH` UDP 5140, above the block rule: the controller's activity log (CEF), see [Wazuh: agent and syslog](#wazuh-agent-and-syslog) |
 | TrueNAS log pull | `UNIFI` is in `Fetch_Hosts` |
 
 The APs sit in VLAN 20 too, so inform, STUN and discovery never cross the firewall.
@@ -84,7 +85,7 @@ Set before the APs arrived (2026-12-02), so adopting them is enough:
 | WiFi, Guest SSID | network Guest, WPA2/WPA3 (PMF optional, for any guest device), 2.4 + 5 GHz, Client Device Isolation |
 | WiFi, global | Channel Plan: 2.4 GHz only 1, 6, 11 (the rest excluded), 5 GHz 36-112 and 132-140: 116-128 excluded (weather radar, see [5 GHz channels and weather radar](#5-ghz-channels-and-weather-radar)), 144 and up not allowed in LU. Default WiFi Speeds Custom: 2.4 GHz 20 MHz, 5 GHz 80 MHz, 6 GHz 160 MHz; Extended 5 GHz Spectrum (DFS) on; Wireless Meshing off (both APs wired); UniFi Auto-Link off |
 | SafeOps | Channel AI Optimization on (2.4 + 5 GHz, nightly at 3 AM, picks the AP channels); Device Auto-Recovery on (heartbeat 1 min, silence threshold 15 min); Auto STP Edge off (the switches are third-party) |
-| CyberSecure > Traffic Logging | Activity Logging (Syslog) = SIEM Server `192.168.30.2:5140`, all categories: the activity log goes to Wazuh, important events to #unifi ([`../wazuh/unifi/`](../wazuh/unifi/README.md)) |
+| CyberSecure > Traffic Logging | Activity Logging (Syslog) = SIEM Server `192.168.30.2:5140`, all categories: the activity log goes to Wazuh, important events to #unifi (field by field: [`../wazuh/unifi/`](../wazuh/unifi/README.md#1-unifi-send-the-activity-log)) |
 
 ### 5 GHz channels and weather radar
 
@@ -181,7 +182,7 @@ Also: `/dev/shm` mounted `noexec,nosuid,nodev` (fstab line `tmpfs /dev/shm tmpfs
 
 UFW: deny in, allow out; 2222 and 11443 from anywhere, 8080, 3478/udp and 10001/udp from `192.168.20.0/24`.
 
-## Wazuh agent
+## Wazuh: agent and syslog
 
 Agent `unifi-home` (4.14.11, the manager's version), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
 
