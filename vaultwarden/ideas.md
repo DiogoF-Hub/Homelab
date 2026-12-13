@@ -1537,6 +1537,13 @@ README, like the UniFi ruleset by ph0tacular (`wazuh/unifi/`).
 | 100154 | 8 | `vaultwarden::ratelimit` (login rate limit hit) |
 | 100155 | 8 | failed second factor (TOTP, two-factor, recovery code, 2FA) |
 
+**Rule ids clash (found 2026-12-13):** 100150-100153 are already taken in
+this repo by `wazuh/unifi/unifi_rules.xml` (100153 = "Frequent WiFi
+Disconnects"). Renumber the adapted Vaultwarden rules into a free range
+when building this. Also, since idea #14 a wrong `/admin` token can only
+come from the admin devices (port 7002), and Vaultwarden logs the podman
+bridge as its IP there.
+
 All of these match **error-level** lines, so they work with today's
 `LOG_LEVEL: "error"`; only the successful-login rule needs `info`.
 
@@ -1753,95 +1760,35 @@ or a manual `podman pull` + recreate takes it immediately.
 
 ---
 
-## 14. Take the Vaultwarden admin panel (`/admin`) off the internet
+## 14. Take the Vaultwarden admin panel (`/admin`) off the internet, ✅ DONE
 
-### What
+Done 2026-12-13. `/admin` used to go through the public vhost like the rest
+of the vault (a recon scanner got a 200 on `GET /admin` on 2026-12-06), with
+`ADMIN_TOKEN` as the only real gate. Now:
 
-The Vaultwarden admin panel is reachable from the public edge today:
-`/admin` goes through the VPS -> WireGuard -> BunkerWeb 443 path like
-every other vault URL. Seen 2026-12-06: a recon scanner (`/.git/config`,
-`/.env`, `/api/me`, ...) got a **200** on `GET /admin`, the admin login
-page. Nobody outside the LAN ever needs that page. The idea: make
-`/admin` answer only to the admin device, the same way the BunkerWeb
-UI (7000) and the CrowdSec Web UI (7001) already work.
+- the public vhost and the apex answer **404** on `/admin` and
+  `/admin/*` (`bunkerweb/custom-configs/server-http/admin-block.conf`);
+- the panel is on the LAN-only port **7002**, a plain nginx server block
+  copied from the 7001 CrowdSec Web UI one
+  (`bunkerweb/custom-configs/http/vaultwarden-admin.conf`): same `/ui-tls`
+  cert, only `/admin`, `/admin/*` and `/vw_static/` passed to Vaultwarden's
+  fixed IP `10.89.2.50`, `/` redirects to `/admin`, own logs;
+- OPNsense: 7002 in the `Vault_Admin_Ports` alias, out of every VPS_TUNNEL
+  rule;
+- the panel stays **enabled**, `ADMIN_TOKEN` unchanged (never
+  `DISABLE_ADMIN_TOKEN=true`: despite the name it turns the panel on with
+  no auth);
+- the `/admin` ModSecurity exclusions are disabled but kept (commented
+  section in `exclusions-before-crs.conf`), with the way back; the CrowdSec
+  `admin-diagnostics` whitelist stays on (briefly unmounted, put back the
+  same day after a self-ban from three public /admin 404s).
 
-### Why
+Known limit: the client IP logged on 7002 (and by Vaultwarden for a wrong
+token) is the podman bridge, since `rootlessport` re-opens the connection;
+OPNsense's log of the 7002 pass rule has the real device.
 
-What stands between the internet and the admin panel today:
-
-- `ADMIN_TOKEN` (argon2id hash), the only real gate.
-- `ADMIN_RATELIMIT_*`: 10 requests / 5 min.
-- CrowdSec `http-admin-interface-probing` + the ModSecurity rules on
-  the way in.
-
-That's decent, but the panel controls everything: users, invitations,
-SMTP, every server setting, and deleting accounts. A Vaultwarden bug in
-the admin auth or in a page behind it would be reachable by anyone.
-Taking it off the internet removes that whole surface for free, and
-the scanners stop getting a 200 to remember.
-
-### How
-
-The 443 listener only takes PROXY-protocol connections from the VPS,
-so the LAN can't just use it for `/admin` (same reason the CrowdSec Web
-UI got its own port). Two parts:
-
-1. **Block `/admin` on the public vhost.** A custom `server-http`
-   config with `location = /admin` plus `location ^~ /admin/`, both
-   `return 404;` (or 403). That covers the page and every subpath
-   (`/admin/config`, `/admin/diagnostics`, ...) without also catching
-   unrelated paths that merely start with `admin`, which a bare
-   `^~ /admin` prefix would. 404 tells scanners nothing.
-2. **Serve it on a LAN-only port.** A plain nginx `server` block in
-   `bunkerweb/custom-configs/http/`, copied from `crowdsec-web-ui.conf`:
-   own port (e.g. 7002), the same `/ui-tls` internal-CA cert, proxy to
-   Vaultwarden by **IP** on the backend network (pin one, like
-   crowdsec-web-ui's `10.89.1.50`), `bunkerweb` publishes `7002:7002`,
-   OPNsense lets only the admin device in, and it stays out of every
-   VPS_TUNNEL rule. Own access / error logs.
-
-Things that move with it:
-
-- Vaultwarden builds absolute links from `DOMAIN`, so the admin pages
-  served on `:7002` may link back to the public URL. Test login,
-  saving a setting, diagnostics and the user list before calling it
-  done; if links break, a `sub_filter` or a second `DOMAIN`-free path
-  may be needed.
-- The ModSecurity exclusions scoped to `/admin` and `/admin/config`
-  (932240, 932200, 920230, 942131) and the CrowdSec
-  `admin-diagnostics` whitelist were written for the public path. A
-  plain nginx block on 7002 has no ModSecurity in front of it (same as
-  7001), so they'd just stop matching anything; keep or drop them on
-  purpose.
-- Doc sections: the exclusions table (`docs/bunkerweb.md`), the Admin
-  Web UI access part (`docs/infrastructure.md`), the CrowdSec
-  whitelist part (`docs/crowdsec.md`).
-
-### Not the plan: disabling the panel
-
-The admin panel stays **enabled**, it's needed. So no "unset
-`ADMIN_TOKEN` and only turn it on when needed" (no token = panel
-disabled): the goal is to move where it's reachable, not to switch it
-off. `ADMIN_TOKEN` stays set as it is today and still guards the
-LAN-only port.
-
-**Trap:** never `DISABLE_ADMIN_TOKEN=true` either. Despite the name it
-turns the panel on with **no** authentication (meant for setups that
-put their own auth in front), the opposite of what this is about.
-
-### What this does NOT fix
-
-- The vault itself stays public, it has to: `/identity`, `/api`,
-  `/notifications` and the web vault are what the apps use from
-  anywhere. This only removes the admin surface.
-- A leaked `ADMIN_TOKEN` still works, just from the admin device only.
-- Anything already inside the LAN, or able to reach the admin device,
-  is unaffected.
-
-### Decide before implementing
-
-- 404 or 403 on the public path.
-- Port number for the LAN-only listener (7002 or another free one).
+See: docs/infrastructure.md §Admin Web UI access, docs/bunkerweb.md,
+docs/crowdsec.md §Whitelist.
 
 ---
 
