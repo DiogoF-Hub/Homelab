@@ -69,6 +69,14 @@ services:
       # crowdsec-web-ui container. Same exposure rules as 7000: OPNsense lets
       # only the admin device in, and it stays out of the VPS_TUNNEL rules.
       - "7001:7001/tcp"
+      # Vaultwarden admin panel (HTTPS, since 2026-12-13). Plain nginx server
+      # block in bunkerweb/custom-configs/http/vaultwarden-admin.conf, same
+      # /ui-tls cert, proxies /admin + /vw_static/ to vaultwarden's fixed IP.
+      # The public vhost 404s /admin (server-http/admin-block.conf), so this
+      # is the only way in. Same exposure rules as 7000 / 7001: OPNsense
+      # (alias Vault_Admin_Ports) lets only the admin devices in, and it
+      # stays out of the VPS_TUNNEL rules.
+      - "7002:7002/tcp"
     environment:
       TZ: "${TZ}"
       # Space-separated: the vault hostname AND the bare apex domain (the
@@ -667,7 +675,15 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
-    networks: [backend]
+    networks:
+      backend:
+        # Fixed, because the 7002 admin server block
+        # (bunkerweb/custom-configs/http/vaultwarden-admin.conf) proxies to
+        # this IP, not to the name: nginx resolves a name once at startup and
+        # fails to start if the container is down, which would take the vault
+        # down with it. High in the /24, like crowdsec-web-ui's 10.89.1.50, so
+        # podman's sequential allocation for the others never lands on it.
+        ipv4_address: 10.89.2.50
 
 volumes:
   bw-data:

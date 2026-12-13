@@ -82,7 +82,7 @@ Used **instead of** the upstream `crowdsecurity/modsecurity` collection, whose s
 
 ### **Whitelist**, `crowdsec/whitelists/admin-diagnostics.yaml`
 
-Drops Vaultwarden's intentional `/admin/diagnostics/*` and `/admin/does-not-exist` 4xx probes before the `crowdsecurity/http-admin-interface-probing` scenario sees them. Without this, opening the admin diagnostics page once self-locks you with a 4h ban.
+Drops Vaultwarden's intentional `/admin/diagnostics/*` and `/admin/does-not-exist` 4xx probes before the `crowdsecurity/http-admin-interface-probing` scenario sees them. Without this, opening the admin diagnostics page once self-locks you with a 4h ban. Since 2026-12-13 the panel lives on the LAN-only port 7002, whose log CrowdSec doesn't read, so diagnostics there can't ban anyway; the whitelist stays on as a safety net for a slip onto the public `/admin` (which now 404s). It was briefly unmounted that day and put back after a self-ban.
 
 ## **Blocklists**
 
@@ -133,7 +133,7 @@ admin workstation ──HTTPS :7001──▶ BunkerWeb's nginx (crowdsec-web-ui.
 
 * A `crowdsec-web-ui` service in all three compose files, on the `security` network only, with the fixed address `10.89.1.50`. It publishes no host port.
 * `https://vaultwarden-home:7001`, served by a plain nginx `server` block in [`bunkerweb/custom-configs/http/crowdsec-web-ui.conf`](../bunkerweb/custom-configs/http/crowdsec-web-ui.conf) with the same internal-CA cert as the 7000 UI. `bunkerweb` publishes `7001:7001`.
-* Not a BunkerWeb service on 443: that listener only takes PROXY-protocol connections from the edge VPS, so a vhost there would be reachable from the internet and never from the LAN. 7001 is in no VPS_TUNNEL rule, and OPNsense lets only the admin device in (see [Admin Web UI access](infrastructure.md#admin-web-ui-access-ports-7000-and-7001)).
+* Not a BunkerWeb service on 443: that listener only takes PROXY-protocol connections from the edge VPS, so a vhost there would be reachable from the internet and never from the LAN. 7001 is in no VPS_TUNNEL rule, and OPNsense lets only the admin device in (see [Admin Web UI access](infrastructure.md#admin-web-ui-access-ports-7000-7001-and-7002)).
 * The server block proxies to the **IP**, not the container name. nginx resolves names once at startup and refuses to start if one doesn't resolve, so a stopped Web UI would otherwise take nginx, and the vault, down with it. With the IP, a stopped Web UI is just a 502 on 7001.
 * Same nginx as the vault: a syntax error in that file stops nginx from loading. Check the vault still answers after any change to it.
 * Own log files, `/srv/bw-logs/crowdsec-ui-access.log` and `crowdsec-ui-error.log`, so the UI's API polling stays out of the `access.log` / `error.log` that CrowdSec parses. Rotated with the rest of `/srv/bw-logs/*.log` by BunkerWeb's own logrotate (see [Log Rotation](logging.md#-log-rotation)).

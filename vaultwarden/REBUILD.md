@@ -1418,7 +1418,9 @@ If 7001 doesn't answer, check nginx can read the key
 
 ## Phase 13, First real login
 
-1. Browse to `https://vault.example.com/admin`, enter `ADMIN_TOKEN`
+1. Browse to `https://vaultwarden-home:7002` (the admin panel is
+   LAN-only: the public `https://vault.example.com/admin` answers 404;
+   OPNsense must let your device reach 7002), enter `ADMIN_TOKEN`
    from `.env`.
 2. Create your first user from the admin panel (since
    `SIGNUPS_ALLOWED=false`).
