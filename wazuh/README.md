@@ -117,7 +117,7 @@ wazuh-home (manager)
 | `sidecar/pihole/pihole-ftl-tail.py` | Install at **dmz-gw** `/usr/local/sbin/pihole-ftl-tail.py` | The daemon. Reads Pi-hole's FTL DB, emits structured JSON events. ~360 lines, stdlib only |
 | `sidecar/pihole/pihole-ftl-tail.service` | Install at **dmz-gw** `/etc/systemd/system/pihole-ftl-tail.service` | Systemd unit running the daemon as root with hardening (`ProtectSystem`, `RestrictAddressFamilies=AF_UNIX`, etc.) |
 | `dns/pihole-agent.localfile.xml` (dmz-gw's deployed copy: [`../dmz-gw/agent-localfile.xml`](../dmz-gw/agent-localfile.xml)) | Append to a `<ossec_config>` block in **dmz-gw** `/var/ossec/etc/ossec.conf` | Tells the Wazuh agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
-| `manager/manager-global.snippet.xml` | One-line addition inside the `<global>` block in **wazuh-home** `/var/ossec/etc/ossec.conf` | Enables `logall_json` so level-0 events (rule 100250 base) land in `archives.json` and are searchable. Pair with `archives.enabled: true` in `/etc/filebeat/filebeat.yml` to also expose them as `wazuh-archives-4.x-*` in the dashboard (see deploy step 5) |
+| `manager/manager-global.snippet.xml` | One-line addition inside the `<global>` block in **wazuh-home** `/var/ossec/etc/ossec.conf` | Enables `logall_json` so level-0 events (rule 100250 base) land in `archives.json` and are searchable. Optionally pair with `archives.enabled: true` in `/etc/filebeat/filebeat.yml` to also expose them as `wazuh-archives-4.x-*` in the dashboard (deploy step 5; off on `wazuh-home` since 2026-12-13) |
 | `dns/manager-rules.xml` | Append inside **wazuh-home** `/var/ossec/etc/rules/local_rules.xml` | Four-rule chain: 100250 (archive base) + 100251 (resolved) + 100252 (Pi-hole policy block) + 100253 (upstream no-answer) |
 
 These are reference snippets, not deployable files. The actual files on each VM (`ossec.conf`, `local_rules.xml`) carry stock Wazuh content that we don't replace; we only append our additions. Exception: the sidecar script + systemd unit get installed verbatim under `/usr/local/sbin/` and `/etc/systemd/system/` respectively.
@@ -215,9 +215,17 @@ sudo /var/ossec/bin/wazuh-analysisd -t
 sudo systemctl restart wazuh-manager
 ```
 
-### 5. Enable archives ingestion in filebeat (optional but recommended)
+### 5. Archives ingestion in filebeat (optional, off on wazuh-home)
 
-The `<logall_json>yes</logall_json>` setting from step 4 only writes to `/var/ossec/logs/archives/archives.json` on disk. To also see archives in the Wazuh dashboard's `wazuh-archives-4.x-*` index (so you can pivot to rule 100250 events without `grep`-ing the file by hand), filebeat's wazuh archives module needs enabling:
+The `<logall_json>yes</logall_json>` setting from step 4 only writes to `/var/ossec/logs/archives/archives.json` on disk. To also see archives in the Wazuh dashboard's `wazuh-archives-4.x-*` index (so you can pivot to rule 100250 events without `grep`-ing the file by hand), filebeat's wazuh archives module needs enabling.
+
+**Off on `wazuh-home` since 2026-12-13.** It was on from the start, then turned out to be the indexer's biggest disk writer while hunting down the Proxmox NVMe wear: on 2026-12-12 the archives index took 54k of the 128k events indexed in one afternoon and got rewritten 816 MB by segment merges to hold 141 MB. And nothing in daily use read it: the Discord links open the alert in `wazuh-alerts-*`, and the ModSecurity lookup commands grep BunkerWeb's own logs on the Vault VM. `logall_json` stays on, so every event is still in the daily files (30 days, see [Retention](#retention-and-indexer-sizing-manager-host)); search them with `zgrep` instead, e.g. the rule 100250 catch-all events:
+
+```bash
+sudo zgrep -h '"id":"100250"' /var/ossec/logs/archives/*/*/ossec-archive-*.json{,.gz} | jq -c '{timestamp, agent: .agent.name, data}'
+```
+
+To turn it on (or back on):
 
 ```bash
 sudo nano /etc/filebeat/filebeat.yml
@@ -661,17 +669,18 @@ The second line checks that the `wazuh` user, which runs the integrator, can rea
 
 A restart only helps for minutes, since the shards that fill the heap are still on disk. The fix was retention plus a bigger heap.
 
-**What's in place on `wazuh-home`** (8 GB RAM, all-in-one manager + indexer + dashboard):
+**What's in place on `wazuh-home`** (10 GiB RAM, all-in-one manager + indexer + dashboard):
 
 | Piece | Setting | Where |
 |---|---|---|
 | Indexer heap | `-Xms3g` / `-Xmx3g` (was 2g, originally 1g; keep both equal, at most about half of RAM) | `/etc/wazuh-indexer/jvm.options` (previous versions kept as `jvm.options.bak` = 1g, `jvm.options.2g.bak`) |
-| Archive indices `wazuh-archives-*` | deleted after **30 days** | ISM policy `wazuh-delete-30d`, [`retention/ism-delete-30d.json`](retention/ism-delete-30d.json) |
+| Archive indices `wazuh-archives-*` | deleted after **30 days** (none new since archives ingestion went off on 2026-12-13, the policy stays for the old ones) | ISM policy `wazuh-delete-30d`, [`retention/ism-delete-30d.json`](retention/ism-delete-30d.json) |
 | Alert, monitoring, statistics indices | deleted after **180 days** | ISM policy `wazuh-delete-180d`, [`retention/ism-delete-180d.json`](retention/ism-delete-180d.json) |
 | Manager files `/var/ossec/logs/archives/` | deleted after **30 days** | daily timer, [`retention/wazuh-log-cleanup.sh`](retention/wazuh-log-cleanup.sh) |
 | Manager files `/var/ossec/logs/alerts/` | deleted after **180 days** | same timer |
+| ISM check interval | every **60 minutes** (default 5) | persistent cluster setting `plugins.index_state_management.job_interval` |
 
-The `ism_template` in each policy makes it apply to every **future** index automatically. `wazuh-states-*` (vulnerability and inventory) have no policy on purpose, they always show the current state. At steady state this is roughly 31 archive + 180 alert indices, about 650 shards, under the 1000 limit with room to spare. Deletion is permanent; the only way back is a Proxmox backup of the VM.
+The `ism_template` in each policy makes it apply to every **future** index automatically. `wazuh-states-*` (vulnerability and inventory) have no policy on purpose, they always show the current state. At steady state this was roughly 31 archive + 180 alert indices, about 650 shards, under the 1000 limit with room to spare; with archives ingestion off it drops by about 90 once the last archive index is gone (2027-01-12). Deletion is permanent; the only way back is a Proxmox backup of the VM.
 
 **Apply** (on `wazuh-home`, from the `wazuh/` folder of a repo copy; the indexer listens on `127.0.0.1:9200` only, and the admin certificate works even when logins are broken):
 
@@ -697,9 +706,14 @@ sudo install -m 0755 retention/wazuh-log-cleanup.sh      /usr/local/bin/wazuh-lo
 sudo install -m 0644 retention/wazuh-log-cleanup.service /etc/systemd/system/wazuh-log-cleanup.service
 sudo install -m 0644 retention/wazuh-log-cleanup.timer   /etc/systemd/system/wazuh-log-cleanup.timer
 sudo systemctl daemon-reload && sudo systemctl enable --now wazuh-log-cleanup.timer
+
+# 5. ISM checks each index once an hour instead of every 5 minutes (fewer disk writes, see below)
+sudo curl -sk $CERT -X PUT "$IDX/_cluster/settings" -H "Content-Type: application/json" -d '{"persistent":{"plugins.index_state_management.job_interval":60}}'
 ```
 
-ISM runs about every 5 minutes and needs two cycles before it deletes, so expect 10-15 minutes before the shard count drops. A policy can't be edited in place for indices already using it: to change a retention period, create a new policy (higher `priority`), move the indices with `_plugins/_ism/change_policy/<pattern>`, then delete the old policy. That's how the alerts went from 90 to 180 days.
+**Why 60 minutes.** Every index under a policy gets its own ISM job, and every run of a job writes a lock to `.opendistro-job-scheduler-lock`, delete or no delete. With 190 managed indices on the default 5 minutes that was about 75 writes a minute, all day, around a third of everything the indexer wrote (measured 2026-12-12, while tracking down the Proxmox NVMe wear). At 60 minutes it's about 6. The only cost: an index past its 30 or 180 days is deleted up to an hour later. Existing jobs pick up the new interval by themselves (all 190 had switched within 15 minutes); `null` instead of `60` puts the default back.
+
+ISM checks each index once an hour (step 5) and needs two cycles before it deletes, so after a fresh setup expect up to about 2 hours before the shard count drops. In a hurry (shard limit hit): run step 5 only once the count is down. A policy can't be edited in place for indices already using it: to change a retention period, create a new policy (higher `priority`), move the indices with `_plugins/_ism/change_policy/<pattern>`, then delete the old policy. That's how the alerts went from 90 to 180 days.
 
 **Monthly check** (read-only):
 
@@ -708,6 +722,7 @@ sudo curl -sk $CERT "$IDX/_cat/nodes?v&h=heap.percent,heap.current,heap.max"    
 sudo curl -sk $CERT "$IDX/_cluster/health?pretty" | grep active_shards                   # under ~700
 sudo curl -sk $CERT "$IDX/_cat/indices/wazuh-alerts-*?s=index:desc&h=index" | head -n 1  # today's date
 sudo curl -sk $CERT "$IDX/_plugins/_ism/policies?pretty" | grep policy_id               # both policies exist
+sudo curl -sk $CERT "$IDX/_cluster/settings?pretty" | grep job_interval                 # "60"
 systemctl list-timers | grep wazuh-log                                                   # next run at 00:00
 sudo grep -c "maximum shards open" /var/log/filebeat/filebeat                            # 0
 df -h /
