@@ -16,22 +16,31 @@
 #    on home container start via the BOUNCER_KEY_VPS_FW_BOUNCER env
 #    var on the crowdsec service, which reads CROWDSEC_VPS_BOUNCER_KEY
 #    from .env. Paste the same string here.
-# 3. set-only stays at the package default `false` for both ipv4 and
-#    ipv6, so the bouncer creates BOTH the IP set AND the drop chain.
-#    With nftables_hooks: [input, forward] further below, banned IPs
-#    are dropped on EVERY destination port at the VPS, not just
-#    80/443. Includes SSH and WireGuard. This is the stricter posture:
-#    an attacker whose IP earned a ban can't fall back to probing SSH
-#    from the same address. Trade-off accepted because the rescue
-#    path is always available:
+# 3. set-only: true for ipv4 and ipv6 (since 2026-12-13; was the
+#    package default false). The bouncer only fills the sets
+#    crowdsec-blacklists / crowdsec6-blacklists; the tables and chains
+#    come from crowdsec-nftables.nft, loaded by the systemd override
+#    crowdsec-firewall-bouncer.override.conf before every start. Those
+#    chains drop banned IPs on EVERY port (SSH included) EXCEPT
+#    WireGuard 51820/udp. The managed (set-only: false) chain had no way
+#    to exempt a port, so a ban on the home's shared public IP dropped
+#    the WG packets too: the tunnel died, the vault went offline for
+#    everyone, and the unban couldn't arrive (the bouncer pulls through
+#    that tunnel). See crowdsec-nftables.nft. With set-only, the chain /
+#    priority / nftables_hooks keys below are unused (kept for
+#    reference); the chains in the .nft file use the same names,
+#    priority -10 and hooks.
 #
-#    Rescue path: if you ban your own client IP by accident, SSH into
-#    the home Vault VM (192.168.50.3) from any LAN client, then run
+#    Rescue path if you ban your own client IP: SSH into the home Vault
+#    VM (192.168.50.3) from any LAN client, then run
 #      podman exec crowdsec cscli decisions delete --ip <your_ip>
-#    on the home VM. Within ~10s the VPS bouncer pulls the deletion
-#    and the IP is unblocked. CrowdSec's default whitelists parser
-#    also auto-whitelists RFC1918 + WG private addresses, so the WG
-#    tunnel itself can never get banned.
+#    on the home VM. Within ~10s the VPS bouncer pulls the deletion and
+#    the IP is unblocked. If it isn't after a minute, restart the
+#    bouncer on the VPS (from another IP: VPN, mobile data): that
+#    rebuilds the tables and refills the set from the current list.
+#    CrowdSec's whitelists parser only covers private addresses (the
+#    tunnel's INSIDE IPs, 10.10.10.0/30); the WG packets themselves come
+#    from the home's public IP, which can be banned like any other.
 #
 # After editing api_url + api_key:
 #   sudo systemctl daemon-reload
@@ -83,13 +92,13 @@ iptables_add_rule_comments: true
 nftables:
   ipv4:
     enabled: true
-    set-only: false
+    set-only: true
     table: crowdsec
     chain: crowdsec-chain
     priority: -10
   ipv6:
     enabled: true
-    set-only: false
+    set-only: true
     table: crowdsec6
     chain: crowdsec6-chain
     priority: -10

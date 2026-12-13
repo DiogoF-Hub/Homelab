@@ -821,14 +821,39 @@ or apply the three deltas inline:
    the `BOUNCER_KEY_VPS_FW_BOUNCER` env var on the crowdsec service
    in [`../vaultwarden/docker-compose.public-dns01.yml`](../vaultwarden/docker-compose.public-dns01.yml).
    No manual `cscli bouncers add` step needed.
-3. Leave `set-only: false` (the package default) in both the ipv4 and
-   ipv6 `nftables` blocks. With `nftables_hooks: [input, forward]`
-   further down, banned IPs are then dropped on EVERY destination
-   port at the VPS, not just 80/443. Includes SSH and WireGuard.
-   This is the stricter posture (an attacker whose IP earned a ban
-   can't fall back to probing SSH from the same address); see the
-   "If you ban your own IP" subsection under Operational notes for
-   the rescue path.
+3. `set-only: true` in both the ipv4 and ipv6 `nftables` blocks
+   (since 2026-12-13; the package default is `false`). The bouncer then
+   only fills the ban sets, and the tables and chains come from our own
+   [`crowdsec/crowdsec-nftables.nft`](crowdsec/crowdsec-nftables.nft):
+   banned IPs are dropped on EVERY destination port at the VPS (SSH
+   included, the stricter posture: an IP that earned a ban can't fall
+   back to probing SSH), **except WireGuard 51820/udp**.
+
+   Why the exception: the managed chain (`set-only: false`) drops a
+   banned IP on every port with no way to exempt one, WireGuard
+   included. The home end of the tunnel connects from the home's public
+   IP, which is shared (CGNAT) and changes. On 2026-12-13 a ban on it
+   killed the tunnel: the vault went offline for everyone, and the unban
+   couldn't reach the VPS because the bouncer pulls decisions through
+   that same tunnel. Only a bouncer restart fixed it.
+
+Put the two extra files in place (copy-paste like every other file:
+truncate, nano, hash check):
+
+- [`crowdsec/crowdsec-nftables.nft`](crowdsec/crowdsec-nftables.nft)
+  -> `/etc/crowdsec/bouncers/crowdsec-nftables.nft`
+- [`crowdsec/crowdsec-firewall-bouncer.override.conf`](crowdsec/crowdsec-firewall-bouncer.override.conf)
+  -> `/etc/systemd/system/crowdsec-firewall-bouncer.service.d/override.conf`
+  (`sudo install -d /etc/systemd/system/crowdsec-firewall-bouncer.service.d`
+  first). It loads the `.nft` file before every bouncer start. Not
+  Debian's `nftables.service`: its default config starts with
+  `flush ruleset`, which would wipe UFW's rules too.
+
+Check the `.nft` file parses before using it (changes nothing):
+
+```bash
+sudo nft -c -f /etc/crowdsec/bouncers/crowdsec-nftables.nft && echo PARSES
+```
 
 Reload and start:
 
@@ -842,19 +867,20 @@ Want `active (running)` and no errors about connecting to the LAPI.
 
 ### Verify
 
-On the VPS, the bouncer creates two nftables tables on startup:
+On the VPS, the override loads two nftables tables before the
+bouncer starts:
 
 ```bash
 sudo nft list table ip crowdsec
 sudo nft list table ip6 crowdsec6
 ```
 
-Both should exist with at minimum an `input` and a `forward` chain
-hooked at priority `-10` with a packet counter. If the LAPI has
-non-zero ban decisions, you'll also see a `crowdsec-blacklists` set
-populated with IPs and a `ip saddr @crowdsec-blacklists drop` rule in
-each chain. If there are zero bans, the set isn't created yet,
-that's normal; the bouncer materializes it on first decision.
+Each has a `crowdsec(6)-chain-input` and a `crowdsec(6)-chain-forward`
+chain hooked at priority `-10`. The input chain starts with
+`udp dport 51820 counter accept`, then `ip saddr @crowdsec-blacklists
+counter drop`; the forward chain only has the drop. The set
+`crowdsec-blacklists` (`crowdsec6-blacklists` for v6) holds the banned
+IPs: one set for all origins in set-only mode.
 
 On the home VM (vaultwarden):
 
@@ -1226,6 +1252,18 @@ Vaultwarden. The rescue path works regardless:
 3. Within ~10s the VPS bouncer pulls the deletion and your IP comes
    back out of the nftables set. SSH from the previously-banned IP
    now works again.
+4. Still blocked after a minute? Then the bouncer isn't getting the
+   deletion. Get onto the VPS from another IP (VPN, phone on mobile
+   data) and restart it, which rebuilds the tables and refills the set
+   from the current decision list:
+   ```bash
+   sudo systemctl restart crowdsec-firewall-bouncer
+   sudo nft list ruleset | grep -c '<your_banned_ip>'   # want 0
+   ```
+   Before 2026-12-13 this was the ONLY way out when the banned IP was
+   the home's own public IP: the ban dropped the WireGuard packets, so
+   the bouncer couldn't pull anything. The WireGuard exemption in
+   `crowdsec-nftables.nft` fixes that; step 4 stays as the fallback.
 
 If you don't have LAN access (e.g., you're traveling and the VPN IP
 you usually use got banned), Hetzner's rescue console at
@@ -1236,10 +1274,15 @@ crowdsec-firewall-bouncer` from inside the chroot. More involved,
 but always available.
 
 CrowdSec's default `crowdsecurity/whitelists` parser auto-whitelists
-RFC1918 + WG private addresses at the engine layer, so the WG tunnel
-itself (`10.10.10.0/30`) can never get banned regardless of what
-scenarios fire. Internal infrastructure traffic is safe from any
-ban path, manual or scenario-driven.
+RFC1918 + WG private addresses at the engine layer, so the tunnel's
+INSIDE addresses (`10.10.10.0/30`) never get banned. The packets that
+carry the tunnel are a different story: they come from the home's
+public IP, which can be banned like any other (and is shared, CGNAT).
+That's what the WireGuard exemption in
+[`crowdsec/crowdsec-nftables.nft`](crowdsec/crowdsec-nftables.nft) is
+for: a banned home IP still can't reach SSH / 80 / 443 at the VPS, but
+the tunnel, and so the vault for everyone else and the unban path,
+stays up.
 
 ### When the VPS is replaced (re-provisioned)
 
@@ -1289,7 +1332,12 @@ config-management push.
   service that pre-registers the VPS bouncer on container start
 - [`crowdsec/crowdsec-firewall-bouncer.yaml`](crowdsec/crowdsec-firewall-bouncer.yaml):
   bouncer config to deploy at `/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml`
-  on the VPS (only `api_url` + `api_key` need editing from this template)
+  on the VPS (only `api_url` + `api_key` need editing from this template;
+  `set-only: true`)
+- [`crowdsec/crowdsec-nftables.nft`](crowdsec/crowdsec-nftables.nft) +
+  [`crowdsec/crowdsec-firewall-bouncer.override.conf`](crowdsec/crowdsec-firewall-bouncer.override.conf):
+  the bouncer's nftables tables (ban drop on every port except WireGuard
+  51820/udp) and the systemd drop-in that loads them before every start
 - [`scripts/main.sh`](scripts/main.sh) +
   [`scripts/root_crontab.txt`](scripts/root_crontab.txt): nightly
   apt cycle + reboot only when needed, see "Automated maintenance + log

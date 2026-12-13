@@ -1,0 +1,79 @@
+#!/usr/sbin/nft -f
+# CrowdSec firewall bouncer tables for the edge VPS, set-only mode
+# (since 2026-12-13).
+#
+# Deploy to: /etc/crowdsec/bouncers/crowdsec-nftables.nft on the VPS.
+# Loaded by the bouncer's systemd override
+# (crowdsec-firewall-bouncer.override.conf) right before every bouncer
+# start, so the tables always exist first and a restart rebuilds them
+# clean. The bouncer itself (set-only: true) only fills the two sets.
+#
+# Why our own chains and not the bouncer's: the bouncer's managed chain
+# is just "banned source IP -> drop" on every port, with no option to
+# exempt one. That dropped WireGuard too. The home side connects to
+# 51820 from the home's public IP, which is shared (CGNAT) and changes,
+# so a ban on it (us, or anyone behind the same IP) killed the tunnel:
+# the whole vault went offline for everyone, and the unban couldn't
+# arrive either, because the bouncer pulls decisions through that same
+# tunnel. Happened 2026-12-13, only a bouncer restart fixed it.
+#
+# So: WireGuard first (accept), then the ban drop. The accept has to sit
+# in THIS chain, before the drop: in nftables an accept in another base
+# chain doesn't stop a later chain on the same hook from dropping it.
+# Everything else from a banned IP (SSH, 80, 443, ...) still drops on
+# every port, as before. WireGuard answers nothing without a valid key,
+# and 51820/udp is open to everyone in UFW anyway.
+#
+# Same table / set names as before (blacklists_ipv4 / blacklists_ipv6 in
+# the bouncer yaml), same priority -10 and hooks (input, forward). In
+# set-only mode the bouncer uses ONE set per family, not one per origin.
+#
+# Idempotent: "table x" creates it if missing, "delete table x" removes
+# it (old set included, the bouncer refills it from the full decision
+# list on start), then the full definition. nft applies the file as one
+# transaction, so a typo changes nothing.
+#
+# Check: sudo nft list table ip crowdsec ; sudo nft list table ip6 crowdsec6
+
+table ip crowdsec
+delete table ip crowdsec
+
+table ip crowdsec {
+    set crowdsec-blacklists {
+        type ipv4_addr
+        flags timeout
+    }
+
+    chain crowdsec-chain-input {
+        type filter hook input priority -10; policy accept;
+        # The home tunnel (ListenPort in vps/wireguard/wg0.conf.template).
+        udp dport 51820 counter accept
+        ip saddr @crowdsec-blacklists counter drop
+    }
+
+    chain crowdsec-chain-forward {
+        type filter hook forward priority -10; policy accept;
+        ip saddr @crowdsec-blacklists counter drop
+    }
+}
+
+table ip6 crowdsec6
+delete table ip6 crowdsec6
+
+table ip6 crowdsec6 {
+    set crowdsec6-blacklists {
+        type ipv6_addr
+        flags timeout
+    }
+
+    chain crowdsec6-chain-input {
+        type filter hook input priority -10; policy accept;
+        udp dport 51820 counter accept
+        ip6 saddr @crowdsec6-blacklists counter drop
+    }
+
+    chain crowdsec6-chain-forward {
+        type filter hook forward priority -10; policy accept;
+        ip6 saddr @crowdsec6-blacklists counter drop
+    }
+}
