@@ -1211,6 +1211,11 @@ same IP also failed; unbanning via the home VM restored both
 within seconds. CrowdSec's default whitelists parser also auto-
 whitelists RFC1918 + WG private addresses, so the tunnel itself
 can never get banned regardless of what scenarios fire.
+(Wrong, found 2026-12-13: only the tunnel's inside addresses are
+private. Its packets come from the home's shared public IP, and a ban
+on that dropped them, took the vault offline for everyone and blocked
+the unban. Fixed with `set-only: true` + our own chains that accept
+51820/udp before the drop, `vps/crowdsec/crowdsec-nftables.nft`.)
 
 Wiring:
 - `BOUNCER_KEY_VPS_FW_BOUNCER` env var on the crowdsec service in

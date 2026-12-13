@@ -72,7 +72,7 @@ Homelab/
 │
 ├── vps/                                      # targets the public-facing edge VPS (Hetzner CX23 Falkenstein, TCP passthrough back home via WireGuard with PROXY protocol for real-IP preservation, no TLS termination on the VPS)
 │   ├── README.md                             # VPS provisioning + ops doc (Hetzner setup, PTR, DNS, UFW, WireGuard, nginx stream + PROXY, OPNsense WG, CrowdSec firewall bouncer)
-│   ├── crowdsec/                             # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge)
+│   ├── crowdsec/                             # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge, WireGuard exempt)
 │   ├── nginx/                                # nginx stream config (raw TCP passthrough with PROXY protocol)
 │   ├── scripts/                              # nightly maintenance: main.sh (apt, reboot only if needed) + root_crontab.txt
 │   └── wireguard/                            # WG tunnel config template

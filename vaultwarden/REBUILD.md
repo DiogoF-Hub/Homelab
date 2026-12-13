@@ -1336,8 +1336,10 @@ over the WG tunnel and dropping banned IPs in nftables at the VPS
 edge before they cross into home. The bouncer is pre-registered
 on first home-side container boot via the
 `BOUNCER_KEY_VPS_FW_BOUNCER` env var (keyed off
-`CROWDSEC_VPS_BOUNCER_KEY` in `.env`), so the VPS side is just an
-apt install + a config-file edit (api_url, api_key). Full procedure
+`CROWDSEC_VPS_BOUNCER_KEY` in `.env`), so the VPS side is an
+apt install, a config-file edit (api_url, api_key) and two more files:
+the nftables tables that keep WireGuard out of the ban drop, and the
+systemd drop-in that loads them. Full procedure
 in [`../vps/README.md`](../vps/README.md) § "CrowdSec bouncer (block
 banned IPs at the VPS edge)"; the template config lives at
 [`../vps/crowdsec/crowdsec-firewall-bouncer.yaml`](../vps/crowdsec/crowdsec-firewall-bouncer.yaml).
