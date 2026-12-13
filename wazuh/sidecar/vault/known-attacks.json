@@ -294,6 +294,12 @@
       "none": [{"in": "attacks", "re": "sqli|xss|rfi|lfi|injection"}]
     },
     {
+      "name": "WAF probe marker (<play>withme</>)",
+      "note": "seen 2026-12-13 on the apex site: GET /?%3Cplay%3Ewithme%3C/%3E, a harmless marker sent as a parameter NAME to see if a WAF reacts (942131 reads it as SQLi, PL2, score 5), in the same second as GET /.env and 3x bare POST /. The none keeps a real RCE / LFI / code injection carrying the marker counted as new; sqli and xss stay allowed, the marker itself trips those",
+      "any": [{"in": "query", "re": "(%3c|<)play(%3e|>)withme"}],
+      "none": [{"in": "attacks", "re": "rce|injection|rfi|lfi"}]
+    },
+    {
       "name": "Bare POST probe (1=1)",
       "note": "seen 2026-10-08: POST / with body '1=1' and no Content-Type (920340 + 920640)",
       "all": [{"in": "method", "equals": "POST"}, {"in": "body", "equals": "1=1"}],
