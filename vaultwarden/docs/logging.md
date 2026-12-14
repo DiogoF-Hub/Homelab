@@ -84,7 +84,7 @@ Also still ahead, tracked in [ideas.md](../ideas.md) #7: shipping the Vault VM's
 
 ### Where logs do NOT go
 
-- **`stdout` for the application containers**, Vaultwarden's own log goes to `/srv/vw-logs/vaultwarden.log` (file mode), not container stdout. BW's logs likewise go to `/srv/bw-logs/`. Container stdout is bounded at 30 MB per container (`json-file` driver, 10m × 3 files) and only carries startup messages and unhandled errors. Don't `podman logs` for application-level events, read the files.
+- **`stdout` for the application containers**, Vaultwarden's own log goes to `/srv/vw-logs/vaultwarden.log` (file mode), not container stdout. BW's logs likewise go to `/srv/bw-logs/`. Container stdout goes to one file per container, capped at 50 MB (`k8s-file` driver, poduser's [`containers.conf`](../host-config/containers.conf), since 2026-12-14; before that podman's default `journald`, which kept the journal at its 3 GB cap and made it the Vault VM's biggest SSD writer). Not in the journal, so not in Wazuh either. The file is deleted with its container, so after the nightly recreate `podman logs` only reaches back to that morning. Don't `podman logs` for application-level events, read the files.
 - **Off-box, in real time, for the Vaultwarden VM's raw `vw-logs/` + `bw-logs/`**, not yet shipped to Wazuh (see [ideas.md](../ideas.md) #7). The Vault VM agent **does** now ship the flattened ModSecurity events (`/var/log/modsec-events/events.log`) and `/var/log/fail2ban.log`, but the raw `vaultwarden.log` / `access.log` / `error.log` are still only pulled to TrueNAS nightly, not streamed live.
 
 ### Consumer summary

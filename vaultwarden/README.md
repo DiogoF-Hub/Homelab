@@ -100,7 +100,7 @@ vaultwarden/
 ├── root_crontab.txt                           # Crontab entries for root automation (nightly main.sh)
 ├── vault-shutdown.service                     # systemd unit: podman-compose down on every shutdown/reboot (REBUILD.md Phase 14)
 │
-├── host-config/                               # Vault VM config files as deployed: proxy env (5 files), logrotate (3), poduser's registries.conf, pcup/pcdown
+├── host-config/                               # Vault VM config files as deployed: proxy env (5 files), logrotate (3), poduser's registries.conf + containers.conf, pcup/pcdown
 ├── host-hardening/                            # Vault VM hardening files as deployed: sshd, fail2ban, sudo + its log, the five modprobe files, sysctl (several shared with the VPS and dmz-gw)
 │
 ├── bunkerweb/                                 # Mounted into the BunkerWeb container
