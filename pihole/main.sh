@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # This script is used to do the maintenance tasks for a PiHole instance running on a Debian 13 VM in my Proxmox.
-# It updates the gravity database, pulls new docker images while Pi-hole keeps answering, then stops the
+# It updates the gravity database (Tue/Thu/Sat only), pulls new docker images while Pi-hole keeps answering, then stops the
 # containers only for the system update (so a docker package upgrade can't break running containers),
 # and logs everything to 3 different log files under /srv/logs (TrueNAS pulls them over SFTP as `fetcher`,
 # the VM mounts nothing).
@@ -247,21 +247,34 @@ start_stack() {
 # Runs while Pi-hole is up (it needs the running container). A failure is
 # reported but doesn't stop the run: the blocklists stay as they were and
 # the security updates below still happen.
+#
+# Only on Tue/Thu/Sat (since 2026-12-14). A rebuild rewrites the whole
+# gravity DB, which made this VM the third-biggest SSD writer on pve-home
+# (about 10 GiB/day with a nightly rebuild). Sunday is covered by
+# Pi-hole's own weekly gravity job inside the container, so the lists are
+# never more than 2 days old. No catch-up when a day is missed. Run
+# `docker compose exec pihole pihole -g` by hand for an urgent list change.
 MAINT_STEP="gravity update"
-GRAVITY_STATUS="updated"
+GRAVITY_DAYS="2 4 6"    # date +%u: 1 = Monday ... 7 = Sunday
 {
 echo "---------------------------------------------------------"
 echo "Gravity Update started at: $(date)"
 echo -e "---------------------------------------------------------\n"
 
-echo "[-->] Starting Gravity update..."
-if docker compose exec pihole pihole -g; then
-    echo -e "[OK] Gravity list update completed successfully.\n"
+if [[ " $GRAVITY_DAYS " == *" $(date +%u) "* ]]; then
+    GRAVITY_STATUS="updated"
+    echo "[-->] Starting Gravity update..."
+    if docker compose exec pihole pihole -g; then
+        echo -e "[OK] Gravity list update completed successfully.\n"
+    else
+        echo -e "[ERROR] Gravity update failed, continuing with the rest of the maintenance.\n"
+        # { ... } >> file runs in this shell (not a subshell), so these stick.
+        GRAVITY_STATUS="failed"
+        MAINT_ERRORS+=("gravity update (pihole -g) failed, blocklists not refreshed")
+    fi
 else
-    echo -e "[ERROR] Gravity update failed, continuing with the rest of the maintenance.\n"
-    # { ... } >> file runs in this shell (not a subshell), so these stick.
-    GRAVITY_STATUS="failed"
-    MAINT_ERRORS+=("gravity update (pihole -g) failed, blocklists not refreshed")
+    GRAVITY_STATUS="skipped (Tue/Thu/Sat only)"
+    echo -e "[--] Not a gravity day (Tue/Thu/Sat only, Sunday is Pi-hole's own weekly run), skipped.\n"
 fi
 
 echo -e "[-->] Cleaning up logs older than $RETENTION_DAYS days...\n"
