@@ -880,11 +880,13 @@ sudo apt install -y podman podman-compose uidmap slirp4netns fuse-overlayfs
 sudo loginctl enable-linger poduser
 sudo -u poduser mkdir -p /home/poduser/.config/containers
 echo 'unqualified-search-registries = ["docker.io"]' | sudo -u poduser tee /home/poduser/.config/containers/registries.conf
+printf '[containers]\nlog_driver = "k8s-file"\nlog_size_max = 52428800\n' | sudo -u poduser tee /home/poduser/.config/containers/containers.conf
 echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/99-rootless-podman.conf && sudo sysctl --system
 sudo su - poduser -c 'podman info'   # should run without root, no errors; exit back to your previous shell after
 ```
 
 Repo copies as deployed: [`host-config/registries.conf`](host-config/registries.conf),
+[`host-config/containers.conf`](host-config/containers.conf) (container output to a 50 MB file per container instead of the journal, see its header),
 [`host-hardening/rootless-podman.conf`](host-hardening/rootless-podman.conf) (why port 80: docs/infrastructure.md § Host Tuning).
 `poduser` is out of the `users` group since 2026-11-24, like on dmz-gw.
 
