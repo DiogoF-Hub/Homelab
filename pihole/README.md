@@ -23,7 +23,7 @@ Everything here is public for transparency and to help others learn, but you **m
 pihole/
 ├── .env                      # FTLCONF_webserver_api_password (committed EMPTY, see warning below)
 ├── docker-compose.yml        # The whole stack: dnsproxy + pihole, the fixed settings as env vars
-├── blocklist.txt             # 70 adlist URLs, paste into Adlists
+├── blocklist.txt             # 79 adlist URLs, paste into Adlists
 ├── cookielist_whitelist.txt  # 223 cookie-consent (CMP) domains to allowlist
 ├── manual_domains_block.txt  # REGEX blacklist entries (not exact domains)
 ├── mycustom_list.txt         # 27 exact domains to block
@@ -193,7 +193,7 @@ Because of that, the VM must have nothing else on 53 or 443, or the Pi-hole cont
 
 | File | Contents | Where it goes in Pi-hole |
 | ---- | -------- | ------------------------ |
-| **`blocklist.txt`** | 70 adlist URLs, one per line, no comments. | Adlists. Paste-ready as is. |
+| **`blocklist.txt`** | 79 adlist URLs, one per line, no comments. | Adlists. Paste-ready, except the two abuse.ch exports (URLhaus, ThreatFox): swap `YOUR-AUTH-KEY` for your abuse.ch Auth-Key first. The old keyless `urlhaus.abuse.ch/downloads/hostfile/` stopped working in 2026-12. |
 | **`cookielist_whitelist.txt`** | 223 unique cookie-consent platform (CMP) domains, grouped by vendor. Prevents consent banners from hanging or hiding page content. | Allowlist (exact). **Strip the inline `# ...` comments and `# ----` dividers first.** |
 | **`manual_domains_block.txt`** | A **regex**, `(^|\.)xn--`, blocking IDN / punycode domains. | **Regex** blacklist, not the exact-domain one. |
 | **`mycustom_list.txt`** | 27 exact domains (ad networks, analytics, telemetry), with `#` section headers. | Blacklist (exact). Strip the headers. |
