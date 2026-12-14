@@ -47,12 +47,11 @@ Trade-off: with `ICON_SERVICE: bitwarden`, Bitwarden Inc. sees the domains your 
 
 ### **Real client IP**
 
-| Variable | Value (`cf-tunnel`) | Value (`public-http01` / `public-dns01`) |
-|----------|---------------------|------------------------------------------|
-| `CLIENT_IP_HEADER` | `CF-Connecting-IP` | `X-Forwarded-For` |
+| Variable | Value (all three flavors) |
+|----------|---------------------------|
+| `IP_HEADER` | `X-Real-IP` (Vaultwarden's default, written out) |
 
-`cf-tunnel`: BunkerWeb's `USE_REAL_IP` rewrites `$remote_addr` from `CF-Connecting-IP` (set by Cloudflare's edge, forwarded by `cloudflared`); Vaultwarden then reads it from the same header.
-`public-*` flavors: BunkerWeb sees the real socket IP directly and forwards it as `X-Forwarded-For` upstream.
+BunkerWeb's realip module first sets `$remote_addr` to the real client (from the PROXY protocol header in `public-*`, from `CF-Connecting-IP` in `cf-tunnel`), then its reverse proxy sends `X-Real-IP $remote_addr` upstream (checked in its generated nginx config). Nothing in front can inject that header. Not `X-Forwarded-For`: a client can send its own, so the logged IP could be faked. Until 2026-12-14 the compose files said `CLIENT_IP_HEADER`, which isn't a Vaultwarden setting, so Vaultwarden was already on its `X-Real-IP` default.
 
 Either way, Vaultwarden logs the actual visitor IP, which is what the CrowdSec parser needs for ban decisions.
 

@@ -1641,7 +1641,7 @@ New channel **#vaultwarden** (webhook key `vaultwarden`), same pattern as
   received is the source of truth, not the on-disk file (same caveat as
   #7).
 - **The source IP is only as real as the proxy chain.** BunkerWeb passes
-  the real client IP (`CLIENT_IP_HEADER`) today; if that breaks, every event
+  the real client IP (`IP_HEADER: X-Real-IP`) today; if that breaks, every event
   shows the proxy's address.
 - **It alerts, it doesn't block.** Blocking stays CrowdSec's job; this only
   adds visibility (and Discord).
