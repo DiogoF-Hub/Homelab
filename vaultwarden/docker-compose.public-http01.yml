@@ -473,7 +473,11 @@ services:
       - ./crowdsec/config.yaml.local:/etc/crowdsec/config.yaml.local:ro
     healthcheck:
       test: ["CMD", "cscli", "lapi", "status"]
-      interval: 15s
+      # Every 2 min (since 2026-12-14, was 15s): nothing acts on health
+      # (depends_on is service_started on purpose), and each probe is a
+      # process start plus a podman event in the journal. podman ps still
+      # shows healthy/unhealthy, just up to 2 min later.
+      interval: 2m
       timeout: 5s
       retries: 10
     restart: unless-stopped
@@ -544,7 +548,11 @@ services:
     # /bin/sh, which then dies on `fetch(` ("Syntax error: ( unexpected").
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-      interval: 30s
+      # Every 2 min (since 2026-12-14, was 30s): nothing acts on health
+      # (depends_on is service_started on purpose), and each probe is a
+      # process start plus a podman event in the journal. podman ps still
+      # shows healthy/unhealthy, just up to 2 min later.
+      interval: 2m
       timeout: 5s
       retries: 3
     depends_on:
@@ -671,7 +679,11 @@ services:
       # noise (Wazuh flagged 994 consecutive exit-1 events before this
       # was caught).
       test: ["CMD", "curl", "-sf", "http://localhost:8080/alive"]
-      interval: 30s
+      # Every 2 min (since 2026-12-14, was 30s): nothing acts on health
+      # (depends_on is service_started on purpose), and each probe is a
+      # process start plus a podman event in the journal. podman ps still
+      # shows healthy/unhealthy, just up to 2 min later.
+      interval: 2m
       timeout: 3s
       retries: 10
     restart: unless-stopped
