@@ -586,9 +586,15 @@ services:
       # compromised or configured by mistake.
       EMERGENCY_ACCESS_ALLOWED: "false"
 
-      # Real client IP: Cloudflare Tunnel injects CF-Connecting-IP; BunkerWeb
-      # resolves USE_REAL_IP first, so Vaultwarden sees the true visitor IP in logs.
-      CLIENT_IP_HEADER: "CF-Connecting-IP"
+      # Real client IP for Vaultwarden's own log (the IP the CrowdSec
+      # vaultwarden parser bans on). BunkerWeb sets X-Real-IP to $remote_addr
+      # (checked in its generated nginx config 2026-12-14), which its realip
+      # module has already set to the real client: from CF-Connecting-IP. Nothing in front
+      # can inject it. NOT X-Forwarded-For: a client can send its own, so
+      # the logged IP could be faked. X-Real-IP is also Vaultwarden's
+      # default, written out on purpose. Until 2026-12-14 this line said
+      # CLIENT_IP_HEADER, which isn't a Vaultwarden setting (ignored).
+      IP_HEADER: "X-Real-IP"
 
       # Logging (consumed by CrowdSec via the vaultwarden-logs parser)
       EXTENDED_LOGGING: "true"
