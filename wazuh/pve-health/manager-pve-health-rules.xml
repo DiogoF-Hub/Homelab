@@ -1,0 +1,48 @@
+<!--
+  wazuh-home (manager): rules for pve-home's health check
+  (proxmox/pve-health.py, one JSON line every 5 min, shipped by pve-home's
+  agent from /var/log/pve-health/health.jsonl, pve-health.localfile.xml).
+
+  Append inside /var/ossec/etc/rules/local_rules.xml on the manager.
+  Validate + restart:
+      sudo /var/ossec/bin/wazuh-analysisd -t
+      sudo systemctl restart wazuh-manager
+
+  The built-in JSON decoder puts every field into data.*;
+  event_type=pve_health is the discriminator. The script decides what is
+  worth a ping (new problem, threshold crossed, daily reminder), so the
+  rules only sort its health_sev:
+
+  Rule-ID block 100900-100902:
+    100900 (level 0):  base, every line (every 5 min). Archived only, not
+                       indexed: 288 lines a day of "all fine" isn't worth
+                       the indexer's writes.
+    100901 (level 4):  health_sev=notice. Something for Wazuh only (a single
+                       NVMe reset, a corrected PCIe error, a clean reboot, a
+                       problem that cleared, ...). In the dashboard, no Discord.
+    100902 (level 12): health_sev=alert. Something broken or about to break:
+                       custom-discord posts it to #pve-health with an @
+                       (webhook key pve-health).
+
+  health_sev, not status: Wazuh reserves `status` as a static field that
+  <field> can't match (same trap as maint_sev / vw_sev).
+-->
+<group name="pve_health,">
+  <rule id="100900" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="event_type">pve_health</field>
+    <description>pve-home health check [$(health_sev)]</description>
+  </rule>
+
+  <rule id="100901" level="4">
+    <if_sid>100900</if_sid>
+    <field name="health_sev" type="pcre2">^notice$</field>
+    <description>pve-home health note (Wazuh only).</description>
+  </rule>
+
+  <rule id="100902" level="12">
+    <if_sid>100900</if_sid>
+    <field name="health_sev" type="pcre2">^alert$</field>
+    <description>pve-home health: $(alert_count) problem(s) to look at.</description>
+  </rule>
+</group>

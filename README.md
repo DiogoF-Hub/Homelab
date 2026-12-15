@@ -80,7 +80,7 @@ Homelab/
 ├── wazuh/                                    # Targets the wazuh-home VM (Wazuh manager) + the sidecars on dmz-gw and the Vault VM; full layout in its README
 │   ├── README.md
 │   ├── UPGRADE.md                            # Wazuh upgrade: manager first, then the agents (all apt-held)
-│   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/ unifi/   # one folder per pipeline: manager rules + agent localfiles
+│   ├── dns/ modsec/ fail2ban/ squid/ dpkg/ maintenance/ opnsense/ pve-health/ unifi/   # one folder per pipeline: manager rules + agent localfiles
 │   ├── manager/ integrations/ retention/     # manager-wide config, the Discord integrator, index retention
 │   ├── scripts/                              # nightly main.sh + upgrade-wazuh.sh (manager host)
 │   ├── host-hardening/                       # wazuh-home hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
@@ -130,6 +130,9 @@ Homelab/
 │   ├── smartd.conf                           # /etc/smartd.conf: weekly short + monthly long SMART self-tests
 │   ├── cpu-affinity.md                       # the exposed VM on its own physical core
 │   ├── main.sh                               # nightly update CHECK (lists waiting packages, never upgrades)
+│   ├── pve-health.py                         # health check every 5 min (ZFS, SMART, temps, NIC, ECC, kernel) -> #pve-health
+│   ├── pve-health.service / .timer           # its systemd unit + 5-min timer
+│   ├── logrotate-pve-health                  # /etc/logrotate.d/pve-health
 │   ├── sshd_config-pve                       # Proxmox's sshd_config: 2222, root by key only, fetcher SFTP block
 │   ├── root_crontab.txt
 │   └── pve-overview                          # one-shot host + VM resource snapshot (run as root on the host)
@@ -346,6 +349,7 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | dmz-gw | #maintenance | dmz-gw's nightly report: gravity, Podman images, APT, the Squid checks, reboot or containers restarted. |
 | NIDS | #maintenance | the Suricata sensor's nightly report: APT, reboot, the Pi's bootloader EEPROM. |
 | PVE | #maintenance | the Proxmox host's nightly **check**: which packages are waiting for a manual upgrade in the GUI, a held `wazuh-agent` with a newer version, and whether an installed kernel still needs a reboot. |
+| PVE | #pve-health | the Proxmox host's health check (every 5 min), only what's broken or about to break, always with an @: ZFS pool errors, a failing / gone disk or a failed self-test (the TrueNAS HDDs included), SSD life left at 85%, 75%, then every 5%, temperatures at the hardware's own limits, the NIC slow or down, ECC or PCIe errors, a VM killed or crashed, an unclean reboot. A lasting problem reminds once a day. |
 | UniFi | #maintenance | the UniFi controller's nightly report: APT, reboot, whether the controller answers, the UniFi OS Server and UniFi Network versions, `old → new` after one of their automatic updates, and the two nightly UniFi backups (an @ if one failed). |
 | UniFi | #unifi | the controller's activity log, five events only: an @ when a device goes offline, an update fails, an AP is underpowered or a client keeps getting disconnected; UniFi OS events (e.g. an update) post without an @. |
 
@@ -354,6 +358,7 @@ Maintenance colours: 🟢 OK, 🔵 OK with updated container images, 🟠 degrad
 ### What it can't tell you
 
 - **wazuh-home itself being down.** It's the one that sends the messages, so if it's down, nothing arrives. Silence on a night with no 🟢 Wazuh report is the hint.
+- **pve-home's health check stopping** (its timer disabled or broken). It posts only on a problem, so silence also looks like "all fine". A check that fails 3 runs in a row does ping; a timer that never fires doesn't.
 - **A maintenance run that never started** (cron broken, VM off). The report fires when a run finishes. For the Vault VM, an external dead-man's switch (`DEADMAN_URL`) covers this.
 
 Rule IDs, decoders, the integrator and every `<integration>` block are in [`wazuh/`](wazuh/README.md); the per-channel table with the exact rules is in [`vaultwarden/docs/logging.md` § Discord notifications](vaultwarden/docs/logging.md#discord-notifications).

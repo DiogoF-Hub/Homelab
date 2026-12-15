@@ -1,0 +1,12 @@
+# /etc/logrotate.d/pve-health on pve-home.
+# One JSON line every 5 min (about 288 a day, under 1 MB). copytruncate
+# keeps the file's inode, so the Wazuh agent's read position stays valid.
+/var/log/pve-health/health.jsonl {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

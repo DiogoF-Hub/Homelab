@@ -100,6 +100,8 @@ WEBHOOKS = {
     "maintenance-pve":    "https://discord.com/api/webhooks/REPLACE_WITH_PVE_MAINTENANCE_WEBHOOK",
     "maintenance-unifi":  "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_MAINTENANCE_WEBHOOK",
     "unifi":              "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_WEBHOOK",
+    # pve-home's health check (disks, ZFS, temperatures, NIC, ECC, kernel)
+    "pve-health":         "https://discord.com/api/webhooks/REPLACE_WITH_PVE_HEALTH_WEBHOOK",
 }
 try:
     with open("/var/ossec/integrations/discord-webhooks.json") as _wf:
@@ -1182,6 +1184,55 @@ def format_agent_down(alert):
     }
 
 
+# --- pve-health: pve-home's health check needs you (rule 100902) ------------
+
+def _bullets(text, limit=1024):
+    items = [t.strip() for t in text.split("; ") if t.strip()]
+    out = ""
+    for t in items:
+        line = f"• {t}\n"
+        if len(out) + len(line) > limit - 20:
+            out += f"• ... and {len(items) - out.count(chr(8226))} more (see Wazuh)"
+            break
+        out += line
+    return out.rstrip() or "N/A"
+
+
+def format_pve_health(alert):
+    """
+    Embed for a pve-health line with health_sev=alert: something on the
+    Proxmox host is broken or about to break (pool, disk, temperature, NIC,
+    ECC, a VM killed or crashed, an unclean reboot). The script already
+    decided it's worth a ping (new, a threshold crossed, or the daily
+    reminder of a lasting problem), so every one of these gets the @.
+    """
+    data = alert.get("data", {})
+    alerts = data.get("alerts", "")
+    n = data.get("alert_count", "?")
+    first = alerts.split("; ")[0] if alerts else "problem"
+    fields = [{"name": "🚨 Needs a look", "value": _bullets(alerts), "inline": False}]
+    # other lasting problems, not already in this message (a daily reminder
+    # carries " (still, for N days)" after the same text)
+    listed = alerts.split("; ")
+    rest = [a for a in data.get("active", "").split("; ")
+            if a.strip() and not any(x.startswith(a) for x in listed)]
+    if rest:
+        fields.append({"name": f"Also still active ({len(rest)})",
+                       "value": _bullets("; ".join(rest), 600), "inline": False})
+    for key, name in (("pool", "ZFS"), ("disks", "Disks"), ("cpu", "CPU"), ("gpu", "GPU"),
+                      ("nic", "NIC"), ("ecc", "ECC")):
+        if data.get(key):
+            fields.append({"name": name, "value": str(data[key])[:1024],
+                           "inline": key not in ("pool", "disks")})
+    title = f"🔴 pve-home: {first}" if n == "1" else f"🔴 pve-home: {n} problems"
+    return {
+        "title": title[:256],
+        "color": 15158332,  # red
+        "fields": fields,
+        "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Discord sender
 # ---------------------------------------------------------------------------
@@ -1387,6 +1438,20 @@ def main():
     #     posted, they'd ping every night for nothing. ---
     elif rule.get("id") == "504":
         deliver("agents", format_agent_down(alert))
+
+    # --- pve-health: pve-home's health check found something that needs
+    #     you (rule 100902 = health_sev alert). The script only marks a line
+    #     alert for a new problem, a threshold crossed or the daily reminder
+    #     of a lasting one, so every message gets the @. Falls back to
+    #     #maintenance-pve (then #maintenance) while no "pve-health" webhook
+    #     is configured. ---
+    elif rule.get("id") == "100902":
+        channel = "pve-health"
+        for fallback in ("maintenance-pve", "maintenance"):
+            if "REPLACE_WITH" not in WEBHOOKS.get(channel, "REPLACE_WITH"):
+                break
+            channel = fallback
+        deliver(channel, format_pve_health(alert))
 
 
 if __name__ == "__main__":

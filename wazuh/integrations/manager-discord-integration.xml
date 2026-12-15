@@ -51,6 +51,12 @@
                script's UNIFI_ALERTS gives each a title. All get an @,
                except a UniFi OS event (console logins not posted at
                all). Posted to #unifi.
+    - pve-health: rule 100902 (pve-home's health check found something
+               broken or about to break: ZFS, a disk, temperatures, the NIC,
+               ECC, a VM killed or crashed, an unclean reboot). The script
+               already decided it's worth a ping, so always an @. Posted to
+               #pve-health (webhook key pve-health; until it's set,
+               #maintenance-pve, then #maintenance).
     - agents : rule 504 (Wazuh agent disconnected: no contact for 15 min).
                506 / 503 (clean stop / start at every reboot) are left
                out on purpose. Posted to #agents with an @.
@@ -127,6 +133,12 @@
   <integration>
     <name>custom-discord</name>
     <rule_id>504</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+
+  <integration>
+    <name>custom-discord</name>
+    <rule_id>100902</rule_id>
     <alert_format>json</alert_format>
   </integration>
 </ossec_config>

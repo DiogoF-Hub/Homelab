@@ -188,6 +188,42 @@ Then replace the cron line with the one in [`root_crontab.txt`](root_crontab.txt
 
 ---
 
+## Health check (every 5 min, `#pve-health`)
+
+Its own script and timer, separate from the nightly update check above: [`pve-health.py`](pve-health.py), run every 5 minutes by [`pve-health.timer`](pve-health.timer) (and 2 minutes after boot). Each run appends one JSON line to `/var/log/pve-health/health.jsonl`; the host's Wazuh agent ships it, rules 100900-100902 sort it, and `custom-discord` posts what needs you to **#pve-health**, always with an @. Discord only gets what is broken or about to break; everything else stays in Wazuh.
+
+| Part | Pings (Discord) | Wazuh only |
+| --- | --- | --- |
+| ZFS `rpool` | not ONLINE, read/write/checksum or data errors, the last scrub found errors, above 85% full | last scrub older than 40 days |
+| Every disk (both NVMe + the 2 TrueNAS HDDs, the host is the only one that can read their SMART) | SMART failing, a disk gone, a failed self-test, NVMe critical warning / spare low / media errors up, the drive's own warning or critical temperature-time counters up, **life left** at 85%, 75%, then every 5%; HDD reallocated / pending / uncorrectable sectors up, cable (CRC) errors up, HDD at its own temperature limit (60 C) | unsafe shutdowns up (this platform adds one per reboot) |
+| CPU | the kernel says it's throttling, or the package at 80 C (its crit 88 minus 8) for 10 min | above its own "high" (70 C) |
+| GPU (NVS 510, display only) | at its own max (95 C) | |
+| NIC (I225-V, `igc`) | link down, below 2500 Mb/s, PCIe link lost, resets / tx hangs repeated (3 in 10 min) | a single reset |
+| PCIe (AER) | an uncorrectable error count up | a corrected error count up |
+| ECC RAM | an uncorrected error, or the corrected count up (at most once a day) | |
+| Kernel log | NVMe resets / timeouts repeated (3 in 10 min) or a drive dropped, an uncorrected machine-check error, a VM's QEMU OOM-killed or crashed | a single NVMe reset, another process OOM-killed |
+| Boot | the previous boot ended without a clean shutdown (power loss, crash, hard reset) | a clean reboot |
+
+A lasting problem pings when it starts and then once a day while it lasts (not every 5 minutes); when it clears, that's a Wazuh note. A part of the check that fails 3 runs in a row pings too. If the NIC dies completely nothing can reach Wazuh: that's the "agent disconnected" ping (rule 504) in #agents.
+
+State: `/var/lib/pve-health/state.json` (what the last run saw, the journal cursor, when each problem last pinged). A replaced disk stays "gone" until you delete its entry there (or the whole file: the first run after that only records, no pings about counters).
+
+Install on the host (as root):
+
+```bash
+install -m 755 -o root -g root pve-health.py /usr/local/sbin/pve-health.py
+install -m 644 pve-health.service pve-health.timer /etc/systemd/system/
+install -m 644 logrotate-pve-health /etc/logrotate.d/pve-health
+install -d -m 755 /var/log/pve-health /var/lib/pve-health
+touch /var/log/pve-health/health.jsonl
+pve-health.py --dry-run          # prints the line, writes nothing
+systemctl daemon-reload && systemctl enable --now pve-health.timer
+```
+
+Then add the `<localfile>` from [`pve-health.localfile.xml`](../wazuh/pve-health/pve-health.localfile.xml) to the agent's `ossec.conf`, and on wazuh-home the rules ([`manager-pve-health-rules.xml`](../wazuh/pve-health/manager-pve-health-rules.xml)), the `rule_id 100902` integration block and a `pve-health` webhook in `discord-webhooks.json` (until it's there, alerts go to #maintenance-pve).
+
+---
+
 ## Wazuh agent
 
 Agent `pve-home` (installed 2026-11-28, after the manager moved to its own VLAN), same steps as every other host:
