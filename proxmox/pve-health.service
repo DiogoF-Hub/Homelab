@@ -1,0 +1,38 @@
+# /etc/systemd/system/pve-health.service on pve-home.
+#
+# One run of the health check (pve-health.py), started every 5 min by
+# pve-health.timer. Its own script, its own timer: proxmox/main.sh (the
+# nightly update check) has nothing to do with it.
+#
+# Root because smartctl, zpool and the kernel journal need it. The
+# hardening keeps its writes to its own two folders and gives it no network.
+#
+# Check:  systemctl status pve-health.service
+#         journalctl -u pve-health.service -n 20
+#         tail -n 1 /var/log/pve-health/health.jsonl
+
+[Unit]
+Description=pve-home health check (disks, ZFS, temperatures, NIC, ECC, kernel)
+Documentation=https://github.com/DiogoF-Hub/Homelab/blob/main/proxmox/README.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/pve-health.py
+TimeoutStartSec=4min
+Nice=10
+IOSchedulingClass=idle
+
+# --- hardening ---
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/log/pve-health /var/lib/pve-health

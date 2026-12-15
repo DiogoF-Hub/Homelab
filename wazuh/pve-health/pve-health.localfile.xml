@@ -1,0 +1,24 @@
+<!--
+  pve-home (Proxmox host): Wazuh <localfile> for the health check's output
+  (proxmox/pve-health.py, run every 5 min by pve-health.timer).
+
+  Append to /var/ossec/etc/ossec.conf on pve-home, then restart:
+      systemctl restart wazuh-agent
+  Check:
+      grep pve-health /var/ossec/logs/ossec.log | tail -2
+      # expect: Analyzing file: '/var/log/pve-health/health.jsonl'
+
+  If the file doesn't exist yet (timer not started), create it empty first,
+  so the agent starts reading it right away:
+      install -d -m 0755 /var/log/pve-health && touch /var/log/pve-health/health.jsonl
+
+  One fixed file (not dated), rotated with copytruncate by
+  proxmox/logrotate-pve-health, so the agent's read position stays valid.
+  Rules: manager-pve-health-rules.xml (100900-100902).
+-->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/pve-health/health.jsonl</location>
+  </localfile>
+</ossec_config>
