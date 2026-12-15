@@ -75,6 +75,15 @@ server 192.168.20.1 iburst prefer
 
 Repo copy as deployed: [`chrony-local-opnsense.sources`](chrony-local-opnsense.sources). OPNsense serves NTS-secured time from public servers through chrony (see [`../opnsense/README.md`](../opnsense/README.md)); the host itself talks plain NTP to it. The address is OPNsense on the host's management VLAN: when the management interface moves to another VLAN, this line moves with it (OPNsense's address in the new VLAN), because the firewall only answers NTP on the VLAN the host is in. After changing it: `chronyc reload sources`, then `chronyc sources` shows it with `^*`.
 
+### Disk self-tests (smartd)
+
+`smartd` (on by default in Proxmox) watches all four disks: the two `rpool` NVMe and the two IronWolf HDDs that TrueNAS uses. Since 2026-12-15 it also runs SMART self-tests on them:
+
+- **Short**, every Wednesday at 20:00 (about 1 min).
+- **Long**, the first Wednesday of the month at 21:00. It reads every sector: about 7.5 h on the HDDs, so it's done before the 05:00 nightly runs and far from TrueNAS's Sunday scrub.
+
+The host has to do it: TrueNAS gets the HDDs as QEMU disks (`scsi1`/`scsi2` by-id), SMART doesn't pass through, so SMART is off for them in TrueNAS. Repo copy as deployed: [`smartd.conf`](smartd.conf) (the Debian default line plus `-a` and the `-s` schedule). After changing it: `systemctl restart smartmontools`. Check the schedule with `smartd -q showtests`, results with `smartctl -l selftest /dev/<disk>`.
+
 ---
 
 ## Network (management VLAN 20)

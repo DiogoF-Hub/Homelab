@@ -127,6 +127,7 @@ Homelab/
 │   ├── README.md                             # hardware, ZFS mirror, ARC limit
 │   ├── zfs.conf                              # /etc/modprobe.d/zfs.conf: the 3 GiB ARC limit
 │   ├── chrony-local-opnsense.sources         # /etc/chrony/sources.d/: OPNsense as the preferred NTP server
+│   ├── smartd.conf                           # /etc/smartd.conf: weekly short + monthly long SMART self-tests
 │   ├── cpu-affinity.md                       # the exposed VM on its own physical core
 │   ├── main.sh                               # nightly update CHECK (lists waiting packages, never upgrades)
 │   ├── sshd_config-pve                       # Proxmox's sshd_config: 2222, root by key only, fetcher SFTP block
