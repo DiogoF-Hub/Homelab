@@ -118,9 +118,10 @@ sudo apt install -y podman podman-compose uidmap slirp4netns fuse-overlayfs
 sudo loginctl enable-linger poduser
 sudo -u poduser mkdir -p /home/poduser/.config/containers
 echo 'unqualified-search-registries = ["docker.io"]' | sudo -u poduser tee /home/poduser/.config/containers/registries.conf
+printf '[containers]\nlog_driver = "k8s-file"\nlog_size_max = 52428800\n' | sudo -u poduser tee /home/poduser/.config/containers/containers.conf
 ```
 
-`registries.conf` is the Vault VM's file: [`../vaultwarden/host-config/registries.conf`](../vaultwarden/host-config/registries.conf).
+`registries.conf` is the Vault VM's file: [`../vaultwarden/host-config/registries.conf`](../vaultwarden/host-config/registries.conf). [`containers.conf`](containers.conf) (since 2026-12-15) has the same settings as the Vault VM's: container output goes to one file per container, capped at 50 MB, instead of the journal, which the Wazuh agent reads. Here that was only about 10 Pi-hole lines a day, so it's for matching the Vault VM, not for the SSDs. Takes effect when the containers are recreated (reboot, an image update, or by hand).
 
 Plus the `pcup` / `pcdown` helpers in `/etc/profile.d/podman_compose_aliases.sh`
 ([`../vaultwarden/host-config/podman_compose_aliases.sh`](../vaultwarden/host-config/podman_compose_aliases.sh), shared with the Vault VM). Check:
