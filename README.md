@@ -4,6 +4,8 @@ This repository contains my personal **homelab configurations and scripts** for 
 
 The goal is to **share my setup publicly** so others can learn, adapt, or get inspiration for their own homelab environments. The only thing I kindly ask is that if you find something that could improve security or make the setup better, please let me know so I can learn and improve as well.
 
+The network diagram is on my portfolio: [portfolio.carvalhofer.lu/#network](https://portfolio.carvalhofer.lu/#network).
+
 ---
 
 ## 📂 Repository Structure
