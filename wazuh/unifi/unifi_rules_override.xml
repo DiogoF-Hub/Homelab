@@ -1,0 +1,28 @@
+<!--
+  Our own additions to ph0tacular's UniFi rules (unifi_rules.xml stays an
+  unchanged upstream copy, see README.md here).
+
+  wazuh-home (manager): /var/ossec/etc/rules/unifi_rules_override.xml,
+  660 wazuh:wazuh.
+
+  Load order: Wazuh reads the rule files in name order, and a child rule
+  needs its parent loaded first. "unifi_rules_override.xml" sorts after
+  "unifi_rules.xml", so 100199 already exists when this file is read.
+
+  Why a child of 100199 (the catch-all) and not of 100102: 100199 matches
+  every UniFi event no other rule took, so a new sibling of it would never
+  be reached. As its child, this rule only refines what 100199 caught.
+-->
+<group name="unifi,">
+
+  <!-- 1. A device is back after a "Device Offline" (512, rule 100116).
+          UniFi sends 513 with the downtime in UNIFIreportedDuration;
+          custom-discord.py reads that from full_log. -->
+  <rule id="100950" level="3">
+    <if_sid>100199</if_sid>
+    <field name="event_id">^513$</field>
+    <description>UniFi Device Reconnected: $(uni_devname)</description>
+    <group>pci_dss_10.6,nist_800_53_SI-4,hipaa_164.312(b)</group>
+  </rule>
+
+</group>

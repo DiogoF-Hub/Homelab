@@ -47,10 +47,12 @@
     - unifi  : the UniFi controller's activity log (rules by
                ph0tacular/unifi-wazuh, ../unifi/README.md). Only the rules listed in the
                block (UniFi OS event, AP underpowered, device offline,
-               update failed, a client kicked off over and over); the
-               script's UNIFI_ALERTS gives each a title. All get an @,
-               except a UniFi OS event (console logins not posted at
-               all). Posted to #unifi.
+               device back online, update failed, a client kicked off over
+               and over); the script's UNIFI_ALERTS gives each a title.
+               Back online (100950) is our own rule, in
+               ../unifi/unifi_rules_override.xml; its message adds how
+               long the device was gone. All get an @, except a UniFi OS
+               event (console logins not posted at all). Posted to #unifi.
     - pve-health: rule 100902 (pve-home's health check found something
                broken or about to break: ZFS, a disk, temperatures, the NIC,
                ECC, a VM killed or crashed, an unclean reboot). The script
@@ -126,7 +128,7 @@
 
   <integration>
     <name>custom-discord</name>
-    <rule_id>100103,100116,100126,100131,100153</rule_id>
+    <rule_id>100103,100116,100126,100131,100153,100950</rule_id>
     <alert_format>json</alert_format>
   </integration>
 

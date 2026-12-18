@@ -32,7 +32,8 @@ WIRED SOURCES (the three pipelines configured today):
              denial from the locked-down Vault VM.
   - unifi  : the UniFi controller's activity log (CEF syslog, rules by
              ph0tacular/unifi-wazuh, see unifi/README.md). Only the rules in
-             UNIFI_ALERTS post; @ on everything except a UniFi OS event.
+             UNIFI_ALERTS post (plus our 100950, device back online);
+             @ on everything except a UniFi OS event.
 
 WEBHOOKS / SECRETS: the committed copy carries PLACEHOLDER URLs. The real
 per-channel webhooks live in a side-file on the manager,
@@ -1074,7 +1075,8 @@ def format_firewall(alert):
 
 # --- unifi: the UniFi controller's activity log -------------------------
 #
-# Rule IDs are ph0tacular/unifi-wazuh's (unifi/README.md). Only these
+# Rule IDs are ph0tacular/unifi-wazuh's (unifi/README.md), plus our own
+# 100950 (device back online, unifi/unifi_rules_override.xml). Only these
 # post; logins, config changes, adoptions and client connects / roams stay
 # in the dashboard. There's no UniFi switch, so the PoE budget rules
 # (100125, 100127) aren't here either. Each entry: (title, embed color,
@@ -1083,6 +1085,7 @@ UNIFI_ALERTS = {
     "100103": ("ℹ️ UniFi OS event",            3447003,  False),  # blue
     "100126": ("🔌 AP underpowered",            16753920, True),   # orange
     "100116": ("🔴 UniFi device offline",       15158332, True),   # red
+    "100950": ("🟢 UniFi device back online",   3066993,  True),   # green
     "100131": ("⚠️ UniFi device update failed", 15158332, True),
     "100153": ("📶 Frequent Wi-Fi disconnects", 15158332, True),
 }
@@ -1092,6 +1095,18 @@ UNIFI_ALERTS = {
 # no usable severity; it posts without an @. Console logins (type "admins")
 # stay in the dashboard, like the Network logins (100114).
 UNIFI_OS_SKIP_TYPES = {"admins"}
+
+# A "Device Reconnected" event (513) carries how long the device was gone
+# as UNIFIreportedDuration=4m 39s. The decoder doesn't extract it, so it's
+# read from the raw line: the value runs up to the next " UNIFIxxx=" key,
+# " msg=" or the end of the line.
+UNIFI_DURATION_RE = re.compile(r"UNIFIreportedDuration=(.+?)(?=\s(?:UNIFI\w+=|msg=)|$)")
+
+def unifi_reported_duration(alert):
+    match = UNIFI_DURATION_RE.search(alert.get("full_log", ""))
+    if match:
+        return match.group(1).strip()
+    return ""
 
 def format_unifi(alert):
     """
@@ -1117,6 +1132,7 @@ def format_unifi(alert):
     device = " · ".join(v for v in (data.get("uni_devname"), data.get("uni_devmodel"),
                                     data.get("uni_devip")) if v)
     add("Device", device)
+    add("Down for", unifi_reported_duration(alert))
     client = " · ".join(v for v in (data.get("uni_clientdev"), data.get("uni_clientmac")) if v)
     add("Client", client)
     add("Wi-Fi", data.get("uni_ssid"))

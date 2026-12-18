@@ -112,7 +112,7 @@ Two **[UniFi U7 Pro](https://eu.store.ui.com/eu/en/category/wifi-flagship/produc
 
 Both addresses are static mappings on VLANMGMT. The switches have no PoE, so each AP gets its power from its own **[UniFi 2.5G PoE+ Adapter (30W)](https://eu.store.ui.com/eu/en/category/accessories-poe-power/collections/pro-store-poe-and-power-adapters/products/uacc-poe-plus-2-5g?variant=uacc-poeplus-2dot5g-eu)** between the switch and the AP: the adapter's **LAN** port goes to the switch and its **PoE** port to the AP, so the link stays 2.5 GbE end to end.
 
-The APs' switch ports: untagged + PVID **20** (the AP's own address), tagged **10** (Home SSID) and **80** (Guest SSID). The APs are adopted over L2 (same VLAN as the controller), so no Inform Host override is needed. Each AP has its own name in UniFi, so a "device offline" ping in #unifi says which one.
+The APs' switch ports: untagged + PVID **20** (the AP's own address), tagged **10** (Home SSID) and **80** (Guest SSID). The APs are adopted over L2 (same VLAN as the controller), so no Inform Host override is needed. Each AP has its own name in UniFi, so a "device offline" or "back online" ping in #unifi says which one (see [What reaches Discord](../wazuh/unifi/README.md#what-reaches-discord)).
 
 Radios on Auto: Channel AI picks the 2.4 and 5 GHz channels every night at 3 AM, and the two APs use different channels on every band. Firmware updates itself (see [Updates](#updates)).
 
@@ -176,6 +176,8 @@ UFW: deny in, allow out; 2222 and 11443 from anywhere, 8080, 3478/udp and 10001/
 Agent `unifi-home` (4.14.11, the manager's version), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
 
 UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../wazuh/unifi/README.md`](../wazuh/unifi/README.md).
+
+**Discord notifications:** the important ones are posted to #unifi (device offline and back online, failed update, AP underpowered, a client kicked off over and over). The full list, and what stays in the dashboard, is in [What reaches Discord](../wazuh/unifi/README.md#what-reaches-discord).
 
 ## TrueNAS pull
 
