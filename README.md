@@ -1,6 +1,6 @@
 # Homelab
 
-This repository contains my personal **homelab configurations and scripts** for services like **Vaultwarden**, **Pi-hole**, a **Minecraft server**, and **custom HTTPS certificate generation**. It includes everything from Docker / Podman Compose files to automation scripts that make deploying, updating, and maintaining these services much easier.
+This repository contains my personal **homelab configurations and scripts**, one folder per machine. At its center is a self-hosted **Vaultwarden**, behind **BunkerWeb** (WAF) and **CrowdSec**, reachable through a small **edge VPS** over WireGuard. Around it: **OPNsense** with one VLAN per role, **Pi-hole**, a **Wazuh** SIEM that collects every host's logs and posts what matters to Discord, a **Suricata** sensor, the **Proxmox** host, the **UniFi** Wi-Fi, and **TrueNAS** pulling logs and encrypted backups. It includes everything from Docker / Podman Compose files to the nightly maintenance and health-check scripts that keep it all updated and watched. A **Minecraft server** and an **HTTPS certificate generator** live here too.
 
 The goal is to **share my setup publicly** so others can learn, adapt, or get inspiration for their own homelab environments. The only thing I kindly ask is that if you find something that could improve security or make the setup better, please let me know so I can learn and improve as well.
 
