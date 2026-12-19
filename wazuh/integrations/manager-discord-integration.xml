@@ -42,8 +42,10 @@
                dmz-gw, nids-home, the Proxmox host (check only) and the
                UniFi controller. Posted to the #maintenance of each host's
                Discord category (webhook keys maintenance-pihole / -wazuh /
-               -vps / -dmzgw / -nids / -pve / -unifi), @ on degraded/fail,
-               updated container images, or an nginx, Squid or UniFi update.
+               -vps / -dmzgw / -nids / -pve / -unifi / -opnsense), @ on
+               degraded/fail, updated container images, an nginx, Squid or
+               UniFi update, or a new OPNsense update waiting. OPNsense's
+               line comes over syslog (opnsense/opnsense-monitor.py report).
     - unifi  : the UniFi controller's activity log (rules by
                ph0tacular/unifi-wazuh, ../unifi/README.md). Only the rules listed in the
                block (UniFi OS event, AP underpowered, device offline,
@@ -59,6 +61,14 @@
                already decided it's worth a ping, so always an @. Posted to
                #pve-health (webhook key pve-health; until it's set,
                #maintenance-pve, then #maintenance).
+    - opnsense-health: rule 100712 (OPNsense's health check, from
+               opnsense/opnsense-monitor.py over syslog: WAN, WireGuard,
+               Tailscale, services, the SSD, ...). Always an @. Posted to
+               #opnsense-health (webhook key opnsense-health; until it's
+               set, #maintenance-opnsense, then #maintenance). OPNsense's
+               nightly update check rides the host maintenance block
+               (role opnsense, webhook key maintenance-opnsense), @ the
+               first night a new update is waiting.
     - agents : rule 504 (Wazuh agent disconnected: no contact for 15 min).
                506 / 503 (clean stop / start at every reboot) are left
                out on purpose. Posted to #agents with an @.
@@ -141,6 +151,12 @@
   <integration>
     <name>custom-discord</name>
     <rule_id>100902</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+
+  <integration>
+    <name>custom-discord</name>
+    <rule_id>100712</rule_id>
     <alert_format>json</alert_format>
   </integration>
 </ossec_config>

@@ -38,7 +38,7 @@ wazuh/
 ├── maintenance/   manager-maint-rules.xml + vault-maint-agent.localfile.xml (Vault VM); manager-host-maint-rules.xml + host-maint.localfile.xml + logrotate-maint-status (every other host)
 ├── dpkg/          manager-dpkg-decoder.xml + manager-dpkg-rules.xml   (no agent file: /var/log/dpkg.log is a default localfile)
 ├── squid/        manager-squid-rules.xml   (no agent file: the agent installer finds Squid's access.log)
-├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml   (no agent: OPNsense sends syslog)
+├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml + manager-opnsense-health-rules.xml   (no agent: OPNsense sends syslog)
 ├── pve-health/    pve-health.localfile.xml (pve-home agent) + manager-pve-health-rules.xml   (the script, timer and logrotate are in ../proxmox/)
 ├── unifi/         README.md + rsyslog-unifi.conf + logrotate-unifi + manager-unifi-localfile.xml + unifi_decoders.xml + unifi_rules.xml + unifi_rules_override.xml   (the controller sends CEF syslog; decoders + rules by ph0tacular/unifi-wazuh, plus our own override rule)
 ├── manager/       manager-global.snippet.xml (logall_json) + vulnerability-detection.snippet.xml (CVE feed once a day)   (manager-wide, not pipeline-specific)

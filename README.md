@@ -123,7 +123,9 @@ Homelab/
 │   └── nids-shutdown.service                 # placeholder: clean stop of Suricata on shutdown
 │
 ├── opnsense/                                 # the firewall box (separate hardware)
-│   └── README.md                             # hardware, OS, plugins, time (chrony with NTS)
+│   ├── README.md                             # hardware, OS, plugins, time (chrony with NTS), SSH
+│   ├── opnsense-monitor.py                   # health every 5 min -> #opnsense-health, nightly update check -> #maintenance (syslog to Wazuh)
+│   └── actions_homelab.conf                  # configd actions, so both show up in OPNsense's Cron GUI
 │
 ├── proxmox/                                  # the Proxmox host the VMs run on
 │   ├── README.md                             # hardware, ZFS mirror, ARC limit
@@ -352,6 +354,8 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | NIDS | #maintenance | the Suricata sensor's nightly report: APT, reboot, the Pi's bootloader EEPROM. |
 | PVE | #maintenance | the Proxmox host's nightly **check**: which packages are waiting for a manual upgrade in the GUI, a held `wazuh-agent` with a newer version, and whether an installed kernel still needs a reboot. |
 | PVE | #pve-health | the Proxmox host's health check (every 5 min), only what's broken or about to break, always with an @: ZFS pool errors, a failing / gone disk or a failed self-test (the TrueNAS HDDs included), SSD life left at 85%, 75%, then every 5%, temperatures at the hardware's own limits, the NIC slow or down, ECC or PCIe errors, a VM killed or crashed, an unclean reboot. A lasting problem reminds once a day. |
+| OPNsense | #maintenance | the firewall's nightly **check**: installed vs latest version, the packages waiting for a manual update in the GUI, a reboot needed, and a new major release. An @ the first night a new update shows up. |
+| OPNsense | #opnsense-health | the firewall's health check (every 5 min), only what's broken, always with an @: the WAN down (and how long, once it's back), the WireGuard tunnel to the VPS down, Tailscale or a service stopped, the SSD (SMART, self-tests, life left), disk, CPU temperature, memory, the pf state table, the GUI certificate about to expire, an unclean reboot. |
 | UniFi | #maintenance | the UniFi controller's nightly report: APT, reboot, whether the controller answers, the UniFi OS Server and UniFi Network versions, `old → new` after one of their automatic updates, and the two nightly UniFi backups (an @ if one failed). |
 | UniFi | #unifi | the controller's activity log, five events only: an @ when a device goes offline, an update fails, an AP is underpowered or a client keeps getting disconnected; UniFi OS events (e.g. an update) post without an @. |
 

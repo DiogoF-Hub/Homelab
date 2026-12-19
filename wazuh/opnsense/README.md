@@ -29,6 +29,7 @@ The filter sits in **rsyslog, in front of Wazuh**, on purpose. Every syslog line
 | `logrotate-opnsense` | `/etc/logrotate.d/opnsense`: daily rotation, 7 kept |
 | `manager-opnsense-localfile.xml` | appended to `/var/ossec/etc/ossec.conf`: the manager reads the filtered file |
 | `manager-opnsense-rules.xml` | appended to `/var/ossec/etc/rules/local_rules.xml`: rules 100700 / 100701 |
+| `manager-opnsense-health-rules.xml` | appended to the same file: rules 100710-100712, OPNsense's health check (see [below](#health-check-and-update-check)) |
 
 The Discord side lives in [`../integrations/`](../integrations/): the `100700,100701` block in `manager-discord-integration.xml` and `format_firewall` in `custom-discord.py`.
 
@@ -120,6 +121,32 @@ nc -vz -w 3 192.168.50.3 22                     # or: Test-NetConnection 192.168
 ```
 
 → "🛡️ Firewall blocked traffic to the Vault VM". If nothing arrives, check **Firewall → Log Files → Live View** in OPNsense. A **pass** line means that machine's network is allowed into the DMZ (e.g. OPNsense's default "allow LAN to any" rule), so there was no block to report.
+
+## Health check and update check
+
+The same syslog port also carries the lines of [`opnsense/opnsense-monitor.py`](../../opnsense/README.md#health-check-and-update-check-opnsense-health-maintenance), a script on OPNsense that sends them itself (not through OPNsense's logger, so the Remote logging settings above stay as they are). rsyslog sorts them by program name and writes only their JSON:
+
+```
+opnsense-monitor.py health (every 5 min) ──UDP 514──> rsyslog: program opnsense-health
+     -> /var/log/opnsense/health.jsonl -> rules 100710-100712 -> #opnsense-health (alerts only, @)
+opnsense-monitor.py report (05:00)       ──UDP 514──> rsyslog: program opnsense-maint
+     -> /var/log/opnsense/maint-status.jsonl -> host_maint rules 100510-100512 -> #maintenance
+```
+
+The nightly line is a normal `host_maint` line (`role=opnsense`, `mode=check`), so it uses the other hosts' maintenance rules and looks like the Proxmox check in Discord; it @s you the first night a new update is waiting.
+
+Setup on wazuh-home, after the files above are in place:
+
+1. Create the two files, so the manager reads them from its first start:
+   ```bash
+   sudo touch /var/log/opnsense/health.jsonl /var/log/opnsense/maint-status.jsonl
+   ```
+2. Redeploy `rsyslog-opnsense.conf` and `logrotate-opnsense`, then `sudo rsyslogd -N1 && sudo systemctl restart rsyslog`.
+3. Append the two new `<localfile>` blocks of `manager-opnsense-localfile.xml` to `ossec.conf`, `manager-opnsense-health-rules.xml` to `local_rules.xml`, and the `rule_id 100712` integration block from [`../integrations/manager-discord-integration.xml`](../integrations/manager-discord-integration.xml).
+4. Redeploy `custom-discord`. In Discord, an OPNsense category with **#maintenance** and **#opnsense-health**, a webhook each, in `discord-webhooks.json` as `maintenance-opnsense` and `opnsense-health` (until they're set: #maintenance).
+5. `sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager`
+
+Test from the OPNsense shell: `configctl homelab health`, then on wazuh-home `sudo tail -1 /var/log/opnsense/health.jsonl` shows plain JSON (starting with `{`), and `sudo grep '"opnsense_health"' /var/ossec/logs/archives/archives.json | tail -1` shows Wazuh decoded it.
 
 ## Notes
 

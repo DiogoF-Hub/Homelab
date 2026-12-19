@@ -1,12 +1,16 @@
 <!--
-  wazuh-home (manager): read the Vault VM's firewall lines that rsyslog
-  filtered out of OPNsense's syslog (rsyslog-opnsense.conf).
+  wazuh-home (manager): read what rsyslog sorted out of OPNsense's syslog
+  (rsyslog-opnsense.conf): the Vault VM's firewall lines, plus the two
+  files opnsense-monitor.py fills (health, nightly update check).
 
   Append to /var/ossec/etc/ossec.conf on the manager, then restart:
       sudo /var/ossec/bin/wazuh-analysisd -t
       sudo systemctl restart wazuh-manager
       sudo grep vault-filter /var/ossec/logs/ossec.log | tail -2
       # expect: Analyzing file: '/var/log/opnsense/vault-filter.log'
+      # (and the same for health.jsonl and maint-status.jsonl; create
+      # them empty first if they don't exist yet:
+      #   sudo touch /var/log/opnsense/health.jsonl /var/log/opnsense/maint-status.jsonl )
 
   The lines keep the classic syslog header (program filterlog), so
   Wazuh's built-in pf decoder parses them and built-in rule 87701 fires
@@ -17,5 +21,18 @@
   <localfile>
     <log_format>syslog</log_format>
     <location>/var/log/opnsense/vault-filter.log</location>
+  </localfile>
+
+  <!-- opnsense-monitor.py: health (rules 100710-100712) and the nightly
+       update check (host_maint, rules 100510-100512). Plain JSON lines,
+       rsyslog strips the syslog header. -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/opnsense/health.jsonl</location>
+  </localfile>
+
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/opnsense/maint-status.jsonl</location>
   </localfile>
 </ossec_config>

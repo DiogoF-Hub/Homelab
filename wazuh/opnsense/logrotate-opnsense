@@ -1,6 +1,6 @@
 # wazuh-home: /etc/logrotate.d/opnsense
-# The Vault VM's firewall lines written by rsyslog-opnsense.conf. Wazuh
-# keeps its own copy in the archive, so a week here is plenty.
+# The files rsyslog-opnsense.conf writes. Wazuh keeps its own copy in the
+# archive, so a few days / weeks here is plenty.
 /var/log/opnsense/vault-filter.log {
     daily
     rotate 7
@@ -11,4 +11,17 @@
     postrotate
         /usr/lib/rsyslog/rsyslog-rotate
     endscript
+}
+
+# opnsense-monitor.py's lines (health every 5 min, the nightly update
+# check). copytruncate: the manager reads them by position (localfile),
+# like the other hosts' status files.
+/var/log/opnsense/health.jsonl /var/log/opnsense/maint-status.jsonl {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
 }

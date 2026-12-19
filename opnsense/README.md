@@ -2,7 +2,7 @@
 
 The firewall / router box, on its own hardware, separate from the [Proxmox host](../proxmox/README.md). Running bare metal means a Proxmox reboot or crash never takes the network down with it.
 
-This page only covers the box itself: hardware, OS, plugins, its time service and its SSH. How its block log reaches Wazuh and Discord is in [`wazuh/opnsense/`](../wazuh/opnsense/README.md).
+This page only covers the box itself: hardware, OS, plugins, its time service, its SSH and its health / update check. How its block log reaches Wazuh and Discord is in [`wazuh/opnsense/`](../wazuh/opnsense/README.md).
 
 ---
 
@@ -42,6 +42,7 @@ Installed plugins:
 | `os-dmidecode` | hardware info (RAM, board) in the GUI |
 | `os-git-backup` | config backup on every change, pushed to self-hosted Forgejo on TrueNAS |
 | `os-isc-dhcp` | ISC DHCP server |
+| `os-smart` | SMART for the NVMe. It brings `smartctl`, which the [health check](#health-check-and-update-check-opnsense-health-maintenance) uses to read the SSD and start its self-tests. Services > SMART shows health, attributes and the error log, and starts a self-test by hand; it also adds a SMART dashboard widget |
 | `os-tailscale` | Tailscale |
 | `os-wol` | Wake-on-LAN for the desktop PC in VLAN 10 (the Pi-hole used to send it, until it left VLAN 10) |
 
@@ -74,7 +75,7 @@ The time itself isn't encrypted, only protected against changes. The extra cost 
 
 The NTP Pool zones (`*.pool.ntp.org`) don't offer NTS, so they can't be peers here.
 
-In **Services > Network Time > General** all time servers are removed: that stops ntpd and frees port 123, since only one of the two can listen on it. The firewall rules don't change: each VLAN's NTP rule still decides who may ask the firewall. The firewall's own outgoing NTS traffic (TCP 4460, UDP 123) is allowed like all its own traffic.
+In **Services > Network Time > General** all time servers are removed: that stops ntpd and frees port 123, since only one of the two can listen on it. Only pressing the stop button on that page isn't enough: while servers are listed, ntpd starts again on the next boot or WAN address change, binds each VLAN gateway's own address on 123 and answers the clients instead of chrony (`chronyc clients` stays empty). The firewall rules don't change: each VLAN's NTP rule still decides who may ask the firewall. The firewall's own outgoing NTS traffic (TCP 4460, UDP 123) is allowed like all its own traffic.
 
 ### Checks (OPNsense shell)
 
@@ -132,3 +133,56 @@ On a reinstall, `/conf/sshd/` starts empty again and the plugin makes a P-256 ke
 grep -nE '^(Port|HostKey|HostKeyAlgorithms|KexAlgorithms|PubkeyAcceptedAlgorithms)' /usr/local/etc/ssh/sshd_config
 ssh-keygen -lf /conf/sshd/ssh_host_ecdsa_key.pub   # 384 ... (ECDSA)
 ```
+
+---
+
+## Health check and update check (`#opnsense-health`, `#maintenance`)
+
+OPNsense has no Wazuh agent, so [`opnsense-monitor.py`](opnsense-monitor.py) sends its result itself: one syslog line over UDP to rsyslog on wazuh-home, the same road the firewall log already takes (any program can send a syslog packet; rsyslog sorts them by program name). Nothing changes in OPNsense's own logging settings. The wazuh-home side (rsyslog filter, Wazuh rules, Discord) is in [`wazuh/opnsense/`](../wazuh/opnsense/README.md#health-check-and-update-check).
+
+| Mode | When | Goes to |
+| --- | --- | --- |
+| `health` | every 5 min | **#opnsense-health**, only what's broken, always with an @ |
+| `report` | every night at 05:00 | **#maintenance** (OPNsense category), every night: green, blue when an update is waiting, an @ the first night a new one shows up |
+
+**Health**, Discord only gets what's broken or about to break; the rest stays in Wazuh:
+
+| Part | Pings | Wazuh only |
+| --- | --- | --- |
+| WAN | 9.9.9.9 and 1.1.1.1 both unanswered (OPNsense's own gateway monitoring is off). Discord can't be reached while the WAN is down, so when it's back: "WAN was down from .. to .. (N min)" | |
+| WireGuard | a tunnel's last handshake older than 5 min: the VPS polls CrowdSec through it every 10 s, so old = tunnel down = the vault is down from outside | |
+| Tailscale | not Running | |
+| Services | chronyd, configd, cron, dhcpd, hostwatch, openssh, syslog-ng, tailscale, unbound, webgui, wireguard: one not running 2 runs in a row | |
+| pf | disabled, or the state table above 80% | |
+| NICs | WAN or LAN link down, or below 1000 Mb/s | |
+| SSD | SMART failing, critical warning, spare low, media errors up, minutes above its own warning/critical temperature up, life left at 85%, 75%, then every 5%, a failed self-test | unsafe shutdowns up, error-log entries up |
+| Disk / CPU / memory | `/` above 85% full (the box has one disk and one partition, so that's all of it; same limit as the Proxmox pool), CPU at TjMax - 8 (72 C) for 10 min, under 10% memory available for 10 min, network buffers (mbufs) ran out | |
+| GUI certificate | expires in under 30 days. It checks the certificate the GUI actually serves (read from lighttpd's config), not the ones stored in System > Trust, so switching certificates in the GUI needs no change here | |
+| Boot | a reboot where the SSD counted an unsafe shutdown (power loss, crash, hard reset) | any other reboot |
+
+A lasting problem pings when it starts and then once a day; when it clears, that's a Wazuh note. A part of the check that fails 3 runs in a row pings too. The script also starts the SSD's **self-tests** (os-smart can't schedule them): short every Wednesday at 20:00, long on the first Sunday of the month at 21:00, same as the Proxmox host.
+
+**Report**: `configctl firmware probe` (what **Check for updates** in the GUI does: refreshes the package lists, installs nothing), then `configctl firmware product`. The message shows the installed and latest version, the packages waiting (`old -> new`), whether a reboot is needed, and a new major release (e.g. 27.1). It never updates: that stays a manual click in **System > Firmware > Status**.
+
+State: `/var/db/opnsense-monitor/` (`health.json`, `report.json`). Delete a file to start over; the first run after that only records counters.
+
+### Install (OPNsense shell)
+
+The script goes to `/usr/local/sbin/opnsense-monitor.py`, the configd action to `/usr/local/opnsense/service/conf/actions.d/actions_homelab.conf` (from [`actions_homelab.conf`](actions_homelab.conf)). Both are files of our own, so firmware updates leave them alone.
+
+```sh
+chmod 755 /usr/local/sbin/opnsense-monitor.py
+opnsense-monitor.py health --dry-run      # prints the line, sends and saves nothing
+opnsense-monitor.py report --dry-run      # same; runs the update check (~30 s)
+service configd restart
+configctl homelab health                  # a real run: the line lands on wazuh-home
+```
+
+Then two jobs in **System > Settings > Cron**, **+**:
+
+| Minutes | Hours | Days / Months / Weekdays | Command | Description |
+| --- | --- | --- | --- | --- |
+| `*/5` | `*` | `*` | Homelab health check (to Wazuh) | health every 5 min |
+| `0` | `5` | `*` | Homelab update check (to Wazuh) | nightly update check |
+
+The commands show up in the dropdown once configd has been restarted.

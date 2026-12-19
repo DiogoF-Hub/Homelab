@@ -103,6 +103,9 @@ WEBHOOKS = {
     "unifi":              "https://discord.com/api/webhooks/REPLACE_WITH_UNIFI_WEBHOOK",
     # pve-home's health check (disks, ZFS, temperatures, NIC, ECC, kernel)
     "pve-health":         "https://discord.com/api/webhooks/REPLACE_WITH_PVE_HEALTH_WEBHOOK",
+    # OPNsense (opnsense/opnsense-monitor.py): nightly update check + health
+    "maintenance-opnsense": "https://discord.com/api/webhooks/REPLACE_WITH_OPNSENSE_MAINTENANCE_WEBHOOK",
+    "opnsense-health":    "https://discord.com/api/webhooks/REPLACE_WITH_OPNSENSE_HEALTH_WEBHOOK",
 }
 try:
     with open("/var/ossec/integrations/discord-webhooks.json") as _wf:
@@ -818,7 +821,8 @@ def format_maintenance(alert):
 #     UniFi controller (rules 100511/100512) ----------------------------------
 
 MAINT_HOST_TITLES = {"pihole": "Pi-hole VM", "wazuh": "wazuh-home", "vps": "Edge VPS", "dmzgw": "dmz-gw",
-                     "nids": "nids-home (Suricata)", "pve": "Proxmox host", "unifi": "UniFi controller"}
+                     "nids": "nids-home (Suricata)", "pve": "Proxmox host", "unifi": "UniFi controller",
+                     "opnsense": "OPNsense"}
 
 def format_host_maintenance(alert):
     """
@@ -843,6 +847,8 @@ def format_host_maintenance(alert):
     icon = {"ok": "🟢", "degraded": "🟠", "fail": "🔴"}.get(status, "⚪")
     if status == "ok" and (images or nginx or squid or unifi_upd):
         color, icon = 3447003, "🔵"    # clean run, new images / nginx / Squid / UniFi went live
+    if status == "ok" and role == "opnsense" and data.get("apt_count", "0") != "0":
+        color, icon = 3447003, "🔵"    # OPNsense: an update is waiting for you
 
     fields = [
         {"name": "Host", "value": data.get("host") or "N/A", "inline": True},
@@ -869,6 +875,17 @@ def format_host_maintenance(alert):
             fields.append({"name": "📡 UniFi OS Server updated", "value": data["uos_updated"], "inline": False})
         if data.get("network_updated"):
             fields.append({"name": "📡 UniFi Network updated", "value": data["network_updated"], "inline": False})
+    if role == "opnsense":
+        # opnsense-monitor.py report: only checks (configctl firmware probe),
+        # you update by hand in the GUI. A major release (e.g. 27.1) is its
+        # own upgrade under System > Firmware > Status.
+        fields.append({"name": "Version", "value": data.get("opn_version") or "N/A", "inline": True})
+        if data.get("opn_latest"):
+            fields.append({"name": "Latest", "value": data["opn_latest"], "inline": True})
+        if data.get("opn_major"):
+            fields.append({"name": "🆕 Major release", "value": data["opn_major"][:1024], "inline": False})
+        if data.get("opn_sets"):
+            fields.append({"name": "Base / kernel sets", "value": data["opn_sets"][:1024], "inline": False})
     if nginx:
         fields.append({"name": "🌐 nginx updated", "value": nginx, "inline": False})
     if squid:
@@ -899,7 +916,8 @@ def format_host_maintenance(alert):
     if "apt_count" in data:
         if data.get("mode") == "check":
             for n, value in enumerate(_maint_pending(data)):
-                title = f"APT updates waiting ({data.get('apt_count', '0')})" if n == 0 else "APT updates waiting (continued)"
+                what = "Updates" if role == "opnsense" else "APT updates"
+                title = f"{what} waiting ({data.get('apt_count', '0')})" if n == 0 else f"{what} waiting (continued)"
                 fields.append({"name": title, "value": value, "inline": False})
         else:
             fields.append({"name": f"APT upgraded ({data.get('apt_count', '0')})",
@@ -930,6 +948,10 @@ def format_host_maintenance(alert):
         title += " · Squid updated"
     if unifi_upd:
         title += " · UniFi updated"
+    if role == "opnsense" and data.get("apt_count", "0") != "0":
+        title += f" · {data['apt_count']} update(s) waiting"
+    if data.get("opn_major"):
+        title += " · new major release"
     return {
         "title": title,
         "color": color,
@@ -1249,6 +1271,40 @@ def format_pve_health(alert):
     }
 
 
+# --- opnsense-health: OPNsense's health check needs you (rule 100712) -------
+
+def format_opnsense_health(alert):
+    """
+    Embed for an opnsense-health line with health_sev=alert: the WAN, a
+    tunnel, a service, the SSD, ... on the firewall (or "WAN was down from
+    .. to .."). The script already decided it's worth a ping.
+    """
+    data = alert.get("data", {})
+    alerts = data.get("alerts", "")
+    n = data.get("alert_count", "?")
+    first = alerts.split("; ")[0] if alerts else "problem"
+    fields = [{"name": "🚨 Needs a look", "value": _bullets(alerts), "inline": False}]
+    listed = alerts.split("; ")
+    rest = [a for a in data.get("active", "").split("; ")
+            if a.strip() and not any(x.startswith(a) for x in listed)]
+    if rest:
+        fields.append({"name": f"Also still active ({len(rest)})",
+                       "value": _bullets("; ".join(rest), 600), "inline": False})
+    for key, name in (("wan", "WAN"), ("wireguard", "WireGuard"), ("services", "Services"),
+                      ("ssd", "SSD"), ("cpu", "CPU"), ("memory", "Memory"), ("disk", "Disk"),
+                      ("pf_states", "pf states")):
+        if data.get(key):
+            fields.append({"name": name, "value": str(data[key])[:1024],
+                           "inline": key != "services"})
+    title = f"🔴 OPNsense: {first}" if n == "1" else f"🔴 OPNsense: {n} problems"
+    return {
+        "title": title[:256],
+        "color": 15158332,  # red
+        "fields": fields,
+        "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Discord sender
 # ---------------------------------------------------------------------------
@@ -1427,7 +1483,8 @@ def main():
             channel = "maintenance"
         ping = (data.get("status") != "ok" or bool(data.get("images_updated"))
                 or bool(data.get("nginx_updated")) or bool(data.get("squid_updated"))
-                or bool(data.get("uos_updated")) or bool(data.get("network_updated")))
+                or bool(data.get("uos_updated")) or bool(data.get("network_updated"))
+                or bool(data.get("update_new")))
         deliver(channel, format_host_maintenance(alert),
                 mention=(MENTION if ping else ""))
 
@@ -1468,6 +1525,18 @@ def main():
                 break
             channel = fallback
         deliver(channel, format_pve_health(alert))
+
+    # --- opnsense-health: OPNsense's health check found something that
+    #     needs you (rule 100712 = health_sev alert). Same idea as
+    #     pve-health, always an @. Falls back to #maintenance-opnsense (then
+    #     #maintenance) while no "opnsense-health" webhook is configured. ---
+    elif rule.get("id") == "100712":
+        channel = "opnsense-health"
+        for fallback in ("maintenance-opnsense", "maintenance"):
+            if "REPLACE_WITH" not in WEBHOOKS.get(channel, "REPLACE_WITH"):
+                break
+            channel = fallback
+        deliver(channel, format_opnsense_health(alert))
 
 
 if __name__ == "__main__":
