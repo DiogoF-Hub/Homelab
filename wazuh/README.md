@@ -41,7 +41,7 @@ wazuh/
 ├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml   (no agent: OPNsense sends syslog)
 ├── pve-health/    pve-health.localfile.xml (pve-home agent) + manager-pve-health-rules.xml   (the script, timer and logrotate are in ../proxmox/)
 ├── unifi/         README.md + rsyslog-unifi.conf + logrotate-unifi + manager-unifi-localfile.xml + unifi_decoders.xml + unifi_rules.xml + unifi_rules_override.xml   (the controller sends CEF syslog; decoders + rules by ph0tacular/unifi-wazuh, plus our own override rule)
-├── manager/       manager-global.snippet.xml          (logall_json; manager-wide, not pipeline-specific)
+├── manager/       manager-global.snippet.xml (logall_json) + vulnerability-detection.snippet.xml (CVE feed once a day)   (manager-wide, not pipeline-specific)
 ├── integrations/  custom-discord.py + manager-discord-integration.xml + discord-webhooks.json.example
 ├── retention/     ism-delete-30d.json + ism-delete-180d.json + wazuh-log-cleanup.{sh,service,timer}   (manager host)
 ├── scripts/       main.sh + root_crontab.txt   (manager host: nightly apt full-upgrade, logs to TrueNAS, reboot only if required); upgrade-wazuh.sh (Wazuh upgrade in one run: server, then the agents remotely, see UPGRADE.md)
@@ -120,6 +120,7 @@ wazuh-home (manager)
 | `sidecar/pihole/pihole-ftl-tail.service` | Install at **dmz-gw** `/etc/systemd/system/pihole-ftl-tail.service` | Systemd unit running the daemon as root with hardening (`ProtectSystem`, `RestrictAddressFamilies=AF_UNIX`, etc.) |
 | `dns/pihole-agent.localfile.xml` (dmz-gw's deployed copy: [`../dmz-gw/agent-localfile.xml`](../dmz-gw/agent-localfile.xml)) | Append to a `<ossec_config>` block in **dmz-gw** `/var/ossec/etc/ossec.conf` | Tells the Wazuh agent to tail the sidecar's `/var/log/vault-dns/events.log` (JSON format) |
 | `manager/manager-global.snippet.xml` | One-line addition inside the `<global>` block in **wazuh-home** `/var/ossec/etc/ossec.conf` | Enables `logall_json` so level-0 events (rule 100250 base) land in `archives.json` and are searchable. Optionally pair with `archives.enabled: true` in `/etc/filebeat/filebeat.yml` to also expose them as `wazuh-archives-4.x-*` in the dashboard (deploy step 5; off on `wazuh-home` since 2026-12-13) |
+| `manager/vulnerability-detection.snippet.xml` | Replaces the `<vulnerability-detection>` block in **wazuh-home** `/var/ossec/etc/ossec.conf` | CVE feed update every 24h instead of the 60m default, see [Vulnerability detection: feed once a day](#vulnerability-detection-feed-once-a-day-manager-host) |
 | `dns/manager-rules.xml` | Append inside **wazuh-home** `/var/ossec/etc/rules/local_rules.xml` | Four-rule chain: 100250 (archive base) + 100251 (resolved) + 100252 (Pi-hole policy block) + 100253 (upstream no-answer) |
 
 These are reference snippets, not deployable files. The actual files on each VM (`ossec.conf`, `local_rules.xml`) carry stock Wazuh content that we don't replace; we only append our additions. Exception: the sidecar script + systemd unit get installed verbatim under `/usr/local/sbin/` and `/etc/systemd/system/` respectively.
@@ -662,6 +663,26 @@ sudo -u wazuh python3 -c "import maxminddb; print(maxminddb.open_database('/var/
 
 The second line checks that the `wazuh` user, which runs the integrator, can read the file. An IP the database doesn't know shows as Unknown, with no outside lookup. ip-api.com is only the fallback for when the local lookup can't run at all (package missing or file unreadable), so a half-set-up manager still gets countries.
 
+## Vulnerability detection: feed once a day (manager host)
+
+The vulnerability detector (`wazuh-modulesd`) pulls a new CVE feed every **60 minutes** by default. Each update rewrites the CVE database under `/var/ossec/queue/vd` (about 15 GB) and then re-scans every agent's package list. Found on 2026-12-18 while chasing the Proxmox NVMe wear: modulesd alone was writing about **38 GiB a day** into the VM's disk, and `queue/vd` had about 8 GiB rewritten in 24 h.
+
+So on `wazuh-home` the feed updates **once a day** (`<feed-update-interval>24h</feed-update-interval>`, snippet: [`manager/vulnerability-detection.snippet.xml`](manager/vulnerability-detection.snippet.xml)). Measured over the next 25 h (2026-12-18 21:09 to 2026-12-19 22:30):
+
+| | before | after |
+|---|---|---|
+| `wazuh-modulesd` writes | ~38 GiB/day | 9.4 GiB/day |
+| Wazuh VM disk (`vm-105-disk-0`) | 30.6 GiB/day | 19.9 GiB/day |
+| each Proxmox NVMe | 120 GiB/day | 114 GiB/day (about 13 years to the 600 TBW rating) |
+
+The price: a new CVE shows up in the dashboard up to a day later. Fine here, since for the Debian hosts `debsecan` is the real source of truth anyway (Wazuh doesn't know about Debian's backported fixes, see [`../vaultwarden/docs/hardening.md`](../vaultwarden/docs/hardening.md)). 60m is the minimum, 24h is a choice; `<enabled>no</enabled>` would stop the module entirely (not done).
+
+To check what modulesd writes (bytes since it started):
+
+```bash
+sudo sh -c 'p=$(pgrep -x wazuh-modulesd); ps -o lstart= -p $p; awk "/^write_bytes/{print \$2}" /proc/$p/io'
+```
+
 ## Retention and indexer sizing (manager host)
 
 **Why this exists.** Out of the box Wazuh keeps everything forever. Each daily index costs 3 shards, so on 2026-10-10 the single-node indexer sat at OpenSearch's hard limit of **1000/1000 shards** and its 2 GB heap was full. Two symptoms followed, both misleading:
@@ -738,7 +759,7 @@ Cluster health shows **yellow**, not green: three `.opendistro-*` system indices
 | 0 new alerts, Filebeat log says "maximum shards open" | 1000-shard limit | Check the policies exist and are attached; delete old indices |
 | `curl 192.168.30.2:9200` returns HTTP 000 | Indexer bound to loopback | Use `https://127.0.0.1:9200` |
 
-Leave `/var/ossec/queue/vd` alone (about 11 GB): it's the CVE database for vulnerability detection. If more than 180 days of alerts are ever wanted, change the Wazuh index template from 3 shards to 1 per index first; not done yet.
+Leave `/var/ossec/queue/vd` alone (about 15 GB): it's the CVE database for vulnerability detection, refreshed once a day (see [Vulnerability detection](#vulnerability-detection-feed-once-a-day-manager-host)). If more than 180 days of alerts are ever wanted, change the Wazuh index template from 3 shards to 1 per index first; not done yet.
 
 ## What's still ahead
 
