@@ -306,6 +306,12 @@
       "none": [{"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
     },
     {
+      "name": "HTTP edge-case fuzzer (server / WAF fingerprinting)",
+      "note": "seen 2026-12-20 from one DigitalOcean IP: ~60 requests in 2 s, mostly 429'd by the rate limit. Every method incl. INVALID_METHOD and CONNECT google.com:443, HTTP/1.0 / 1.1 / 2, a request with no Host line, Host: localhost, an absolute-URI request line, a 1 KB path of 'a's, 500x ?a=1, a UTF-8 path, OPTIONS /*. UA bare 'Mozilla/5.0' or none. What CRS saw: POST / body 'test' with no Content-Type (920340 + 920640), GET / with Content-Length 3 (920170 + 920340), POST / with two Content-Type headers and no UA (920620 + 920320), GET /%252e%252e/ (930100, double-encoded dot-dot). Fingerprints how the server and WAF react, no exploit. Matches only / or /%252e%252e/, that UA, and 920xxx / 930100 / 949110: any other rule or an rce / sqli / xss / injection / rfi tag stays new",
+      "all": [{"in": "path", "re": "^/(%252e%252e/)?$"}, {"in": "ua", "re": "^(mozilla/5\\.0)?$"}],
+      "none": [{"in": "rules", "re": "\\b(?!920\\d{3}\\b|930100\\b|949110\\b)\\d{6}\\b"}, {"in": "attacks", "re": "rce|injection|sqli|xss|rfi"}]
+    },
+    {
       "name": "Accept-Charset scanner",
       "note": "seen 2026-10..11, ~55 hits: old-style 'Accept-Charset: utf-8' header (920451, restricted header, score 0) on /, /robots.txt, /favicon.ico, appsettings.json ..., rotating Windows / Nokia / MeeGo UAs. Real browsers stopped sending Accept-Charset years ago",
       "all": [{"in": "rules", "has": "920451"}, {"in": "header:accept-charset", "present": true}],
