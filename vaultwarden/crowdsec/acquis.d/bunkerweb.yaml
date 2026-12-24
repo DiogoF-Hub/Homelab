@@ -1,16 +1,19 @@
-# BunkerWeb access + error logs route to the bunkerity/bunkerweb-logs parser.
+# BunkerWeb's access log goes to the hub's bunkerity/bunkerweb-logs parser.
+#
+# NOT error.log (removed 2026-12-24, don't put it back here): that parser takes
+# the LAST "client: <ip>" on an error line, and nginx writes the Referer at the
+# end of it without escaping. A Referer with its own "client: 1.2.3.4" could
+# get 1.2.3.4 banned instead of the sender. access.log has the same requests,
+# with the IP at the start and the quotes escaped.
 filenames:
   - /var/log/bunkerweb/access.log
-  - /var/log/bunkerweb/error.log
 labels:
   type: bunkerweb
 ---
-# error.log is ALSO routed to our own vaultwarden/modsec-verdict parser
-# (parsers/modsec-verdict.yaml). Same file, two parser chains, each extracts
-# its own subset:
-#   - bunkerity/bunkerweb-logs: nginx access-style entries, internal errors
-#   - vaultwarden/modsec-verdict: ModSecurity's block verdict (rule 949110):
-#     source_ip, rule_id, score (sets evt.Meta.log_type=modsecurity).
+# error.log goes to our own vaultwarden/modsec-verdict parser only
+# (parsers/modsec-verdict.yaml): ModSecurity's block verdict (rule 949110),
+# with source_ip, rule_id and score (sets evt.Meta.log_type=modsecurity). It
+# reads the start of the line, before anything the client can write.
 #
 # Every other line shows up as unparsed under this type in `cscli metrics`
 # (ModSecurity warnings, plain nginx errors). That's expected: only the verdict

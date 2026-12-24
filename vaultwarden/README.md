@@ -127,7 +127,7 @@ vaultwarden/
 ├── crowdsec/                                  # Mounted into the CrowdSec container at the right stages
 │   ├── config.yaml.local                      # Merged over CrowdSec's config.yaml: trusted_ips for the Web UI + Prometheus metrics
 │   ├── acquis.d/                              # Per-source log acquisition definitions
-│   │   ├── bunkerweb.yaml                     # Tails BunkerWeb access/error/modsec_audit logs
+│   │   ├── bunkerweb.yaml                     # BunkerWeb access.log + ModSecurity verdicts from error.log
 │   │   └── vaultwarden.yaml                   # Tails Vaultwarden's vaultwarden.log
 │   ├── parsers/
 │   │   ├── vaultwarden-logs.yaml              # Custom parser (based on Dominic-Wagner's hub collection)

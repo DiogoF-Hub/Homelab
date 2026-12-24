@@ -72,6 +72,8 @@ Replaces the hub's `crowdsecurity/modsecurity` parser since 2026-12-24 (`DISABLE
 * **Missed bans**: a `\` anywhere in the URL, or a `[` in the path, and the whole line was dropped. The WAF still answered 403, but no ban followed. Found with a NemesIIS scan (CVE-2026-142748).
 * **Fake IPs**: it took the client IP from after the URL, and ModSecurity 3.0.17 writes the decoded URL without escaping its quotes. A crafted URL could get an IP of the attacker's choice banned.
 
+The hub's `bunkerity/bunkerweb-logs` parser has the same fake-IP problem on `error.log`, through the `Referer` header, so since the same day it only gets `access.log` (first document in `acquis.d/bunkerweb.yaml`).
+
 Ours only reads the start of the line, before any text the attacker controls. It needs the engine `On`: in `DetectionOnly` the verdict line has no client IP at the start, so nothing gets banned.
 
 ### **Scenarios**, `crowdsec/scenarios/vaultwarden-bf.yaml`
