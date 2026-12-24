@@ -58,7 +58,7 @@ Each mounts into a `vaultwarden/` subdir so the hub can keep ownership of the pa
 
 Adapted from Dominic-Wagner's hub parser. Tags log events with `evt.Meta.log_type` values:
 
-* `vaultwarden_failed_auth`, wrong master password
+* `vaultwarden_failed_auth`, wrong master password, on the normal login and on `/api/two-factor/send-email-login` (checks the password too, the hub parser misses it)
 * `vaultwarden_failed_admin_auth`, wrong admin token
 * `vaultwarden_failed_2fa_totp`, TOTP failure
 * `vaultwarden_failed_2fa_email`, Email-2FA failure

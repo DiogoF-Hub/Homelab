@@ -17,8 +17,16 @@ description: "Parse vaultwarden logs"
 pattern_syntax:
   DATE_YMD: "%{YEAR:year}-%{MONTHNUM:month}-%{MONTHDAY:day}"
 nodes:
+  # Wrong master password. Two changes from upstream:
+  #   - also matches two_factor::email. /api/two-factor/send-email-login checks
+  #     the master password without a login too and logs the same text, so
+  #     guesses there never counted towards a ban.
+  #   - username is GREEDYDATA, not EMAILADDRESS. Vaultwarden lowercases the
+  #     email first, so a lookalike letter (U+212A, the Kelvin sign, becomes a
+  #     plain k) still hits the account but made the line unparsed. The IP
+  #     comes before the username, so whatever is in there can't fake it.
   - grok:
-      pattern: '^\[%{TIMESTAMP_ISO8601:datetimestamp}\]\[vaultwarden::api::identity\]\[ERROR\] Username or password is incorrect\. Try again\. IP: %{IP:source_ip}\. Username: %{EMAILADDRESS:username}\.$'
+      pattern: '^\[%{TIMESTAMP_ISO8601:datetimestamp}\]\[vaultwarden::api::(?:identity|core::two_factor::email)\]\[ERROR\] Username or password is incorrect\. Try again\. IP: %{IP:source_ip}\. Username: %{GREEDYDATA:username}\.$'
       apply_on: message
       statics:
         - meta: log_type
