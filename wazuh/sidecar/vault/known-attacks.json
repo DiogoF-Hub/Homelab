@@ -70,6 +70,12 @@
     },
 
     {
+      "name": "NemesIIS (IIS / ASP.NET RCE)",
+      "cve": "CVE-2026-142748",
+      "note": "seen 2026-12-24, UA 'nemesiis/2.0 (CVE-2026-142748)': GET / then two GETs 1 s later, a ~690-char path with a cookieless (X(A)) token, VB.NET injected through %E2%80%9C / %E2%80%A8 (unicode quotes / line separators), /.../ traversal to the aspnet_webadmin default.aspx in Windows/WinSxS (one GET per build: 4.0.15713.0, 4.0.9696.16561). A vuln check: it only prints NEMESIIS-RCE:<machine name> and sets an X-Nemesiis header. CRS only sees the traversal (930100 + 930110 x3, score 20), 403. Classic ASP.NET on Windows IIS only, nothing here runs it, so real payloads through that page are named too (no 'none' guard)",
+      "all": [{"in": "uri", "re": "(/|%2f|\\\\|%5c)winsxs(/|%2f|\\\\|%5c)[^/]*aspnet_webadmin"}]
+    },
+    {
       "name": "PHP-CGI argument injection",
       "cve": "CVE-2024-4577",
       "note": "seen 2026-10..11 (60-day archive): ?%ADd+allow_url_include=1+%ADd+auto_prepend_file=php://input (soft hyphen, or plain -d) on /index.php, /php-cgi/php-cgi.exe, /cgi-bin/php*, PHP body running shell_exec('env') and cat'ing .env / AWS creds",
