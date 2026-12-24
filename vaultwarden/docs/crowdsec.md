@@ -63,6 +63,17 @@ Adapted from Dominic-Wagner's hub parser. Tags log events with `evt.Meta.log_typ
 * `vaultwarden_failed_2fa_totp`, TOTP failure
 * `vaultwarden_failed_2fa_email`, Email-2FA failure
 
+### **Parser**, `crowdsec/parsers/modsec-verdict.yaml`
+
+Reads ModSecurity's block verdict (CRS rule 949110) out of BunkerWeb's `error.log` and sets the client IP, rule id and score for the `modsec-high-anomaly` scenario below.
+
+Replaces the hub's `crowdsecurity/modsecurity` parser since 2026-12-24 (`DISABLE_PARSERS` on the crowdsec service uninstalls it at every start). That one also parses the raw request at the end of the log line, which caused two problems:
+
+* **Missed bans**: a `\` anywhere in the URL, or a `[` in the path, and the whole line was dropped. The WAF still answered 403, but no ban followed. Found with a NemesIIS scan (CVE-2026-142748).
+* **Fake IPs**: it took the client IP from after the URL, and ModSecurity 3.0.17 writes the decoded URL without escaping its quotes. A crafted URL could get an IP of the attacker's choice banned.
+
+Ours only reads the start of the line, before any text the attacker controls. It needs the engine `On`: in `DetectionOnly` the verdict line has no client IP at the start, so nothing gets banned.
+
 ### **Scenarios**, `crowdsec/scenarios/vaultwarden-bf.yaml`
 
 Two leaky-bucket scenarios, **tightened** from the hub defaults to suit a small homelab:
@@ -78,7 +89,7 @@ Legit user impact: 1–2 typos drains within minutes; never trips a ban.
 
 A custom `type: trigger` scenario: bans an IP the instant ModSecurity scores a request as an attack. It keys on CRS rule **949110** (the inbound anomaly-score verdict) and fires at score **≥ 10** (read from the rule's operator-match `Value`, since the `[msg]` field is empty once the engine is blocking). One hit = a 4h ban enforced by both bouncers.
 
-Used **instead of** the upstream `crowdsecurity/modsecurity` collection, whose scenario bans on a single CRITICAL-severity rule (too aggressive). We install only the parser (`PARSERS: "crowdsecurity/modsecurity"` on the crowdsec service); `error.log` reaches it via the second `type: modsecurity` document in `acquis.d/bunkerweb.yaml`. The threshold of 10 is data-driven: with the engine `On`, legitimate traffic never reaches score 5, so 10 keeps a 2x margin while still catching lower-scoring / future "quiet" attacks.
+Used **instead of** the upstream `crowdsecurity/modsecurity` collection, whose scenario bans on a single CRITICAL-severity rule (too aggressive). The fields come from our own `modsec-verdict` parser above; `error.log` reaches it via the second `type: modsecurity` document in `acquis.d/bunkerweb.yaml`. The threshold of 10 is data-driven: with the engine `On`, legitimate traffic never reaches score 5, so 10 keeps a 2x margin while still catching lower-scoring / future "quiet" attacks.
 
 ### **Whitelist**, `crowdsec/whitelists/admin-diagnostics.yaml`
 

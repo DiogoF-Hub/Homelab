@@ -19,11 +19,10 @@
 # (`...BLOCKING_INBOUND_ANOMALY_SCORE' (Value: `N')`), NOT the [msg] field. In
 # blocking (On) mode ModSec writes an EMPTY `[msg ""]` on the deny, so an
 # [msg]-based "Total Score: N" filter matches nothing and the scenario never
-# fires (learned the hard way 2026-06-16). The operator Value is present in
-# BOTH On and DetectionOnly. crowdsecurity/modsecurity parses the 949110 line
-# (it handles both "Warning" and "Access denied") and exposes the operator
-# string as evt.Parsed.modsecmessage; the regex "Value: [^0-9]*[0-9]{2,}" fires
-# at score >= 10. Private/LAN IPs are protected by crowdsecurity/whitelists, so
+# fires (learned the hard way 2026-06-16). Our own parsers/modsec-verdict.yaml
+# reads the 949110 "Access denied" line (engine On only) and exposes the
+# operator string as evt.Parsed.modsecmessage; the regex
+# "Value: [^0-9]*[0-9]{2,}" fires at score >= 10. Private/LAN IPs are protected by crowdsecurity/whitelists, so
 # this can never ban internal traffic.
 #
 # Deploy: this folder is mounted :ro into the crowdsec container at

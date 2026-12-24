@@ -501,11 +501,13 @@ services:
       # attacks a higher gate would miss. Less trigger-happy than the upstream
       # single-rule scenario, which fires on one borderline match.
       #
-      # So: KEEP the PARSERS line below even now that the engine is On, the
-      # custom scenario needs the parser's rule_id / log_type / source_ip
-      # fields, and do NOT add the collection.
-      # See acquis.d/bunkerweb.yaml for the parser-routing reasoning.
-      PARSERS: "crowdsecurity/modsecurity"
+      # The upstream PARSER is gone too (since 2026-12-24): it dropped lines
+      # with a \ in the URL (no ban), and a crafted URL could make it ban an IP
+      # of the attacker's choice. crowdsec/parsers/modsec-verdict.yaml feeds the
+      # scenario instead, details in its header. DISABLE_PARSERS uninstalls the
+      # upstream one at every start, so an old crowdsec-config volume that still
+      # has it gets cleaned up too. Don't put it back.
+      DISABLE_PARSERS: "crowdsecurity/modsecurity"
       # BOUNCER_KEY_<NAME> auto-registers a bouncer named <NAME> with the
       # given API key on container start. Idempotent (re-creating the
       # container or rebuilding the crowdsec-db volume restores the same

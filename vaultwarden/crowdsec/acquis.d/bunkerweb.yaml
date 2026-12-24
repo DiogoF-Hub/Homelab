@@ -5,32 +5,24 @@ filenames:
 labels:
   type: bunkerweb
 ---
-# error.log is ALSO routed to crowdsecurity/modsecurity, which extracts the
-# inline ModSecurity warnings BunkerWeb writes (`[error] ... ModSecurity:
-# Warning. Matched ... [id "NNN"] ...`). Same file, two parser chains, each
-# extracts its own subset:
+# error.log is ALSO routed to our own vaultwarden/modsec-verdict parser
+# (parsers/modsec-verdict.yaml). Same file, two parser chains, each extracts
+# its own subset:
 #   - bunkerity/bunkerweb-logs: nginx access-style entries, internal errors
-#   - crowdsecurity/modsecurity: rule_id, modsec_message, source_ip,
-#     ruleseverity (sets evt.Meta.log_type=modsecurity).
+#   - vaultwarden/modsec-verdict: ModSecurity's block verdict (rule 949110):
+#     source_ip, rule_id, score (sets evt.Meta.log_type=modsecurity).
 #
-# modsec_audit.log is INTENTIONALLY NOT routed here. It's JSON-format and
-# the parser only handles text-format inline messages (verified: 100%
-# unparsed when fed audit.log). The audit log stays JSON for operator-side
-# jq pipelines (see MONITORING.local.md and custom-configs/modsec/
-# audit-log-format.conf).
+# Every other line shows up as unparsed under this type in `cscli metrics`
+# (ModSecurity warnings, plain nginx errors). That's expected: only the verdict
+# counts, one per blocked request.
 #
-# Caveats:
-#   1. The hub page for crowdsecurity/modsecurity says "tested only with
-#      Apache". The nginx grok branches LOOK correct but aren't officially
-#      validated. Verify via `cscli metrics` after a probe; Parser Metrics
-#      should show crowdsecurity/modsecurity with parsed > 0.
-#   2. The matching scenario (crowdsecurity/modsecurity) is NOT installed
-#      yet. It triggers on a single CRITICAL-severity rule match (sev 2),
-#      which would self-ban us on legit /admin/config and /api/ciphers
-#      traffic while MODSECURITY_SEC_RULE_ENGINE is DetectionOnly. Install
-#      the scenario only AFTER flipping the engine to "On" so BW-level
-#      exclusions (in custom-configs/modsec-crs/exclusions-before-crs.conf)
-#      suppress those rules at the WAF layer before they reach the parser.
+# modsec_audit.log is INTENTIONALLY NOT routed here. It's JSON-format, the
+# parser only reads the text lines in error.log. The audit log stays JSON for
+# operator-side jq pipelines (see MONITORING.local.md and
+# custom-configs/modsec/audit-log-format.conf).
+#
+# The hub's crowdsecurity/modsecurity parser used to do this job; why it was
+# replaced (2026-12-24) is in the header of parsers/modsec-verdict.yaml.
 filenames:
   - /var/log/bunkerweb/error.log
 labels:

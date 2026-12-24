@@ -1,0 +1,45 @@
+# Reads ModSecurity's block verdict (CRS rule 949110, the anomaly score) out of
+# BunkerWeb's error.log, for scenarios/modsec-high-anomaly.yaml. Replaces the
+# hub's crowdsecurity/modsecurity parser (since 2026-12-24), which had two
+# problems, both from also parsing the raw request at the END of the line:
+#
+#   1. Missed bans. Its URL pattern doesn't allow every character: a \ anywhere,
+#      or a [ in the path, and the whole line is dropped. The WAF still 403s, but
+#      no ban. Seen with a NemesIIS scan (CVE-2026-142748, URL ending in
+#      ..?\..\..\): score 20, "parser failure".
+#   2. Fake IPs. It takes the client IP from the end of the line, after the
+#      decoded URL, and ModSecurity 3.0.17 doesn't escape quotes in there. A URL
+#      carrying its own  "] ... client: 1.2.3.4, server: ...  could get 1.2.3.4
+#      banned instead of the sender.
+#
+# This one is anchored at ^ and stops at the rule id: time, [client IP], score
+# and id all come before the first text the attacker controls.
+#
+# Needs the engine On. In DetectionOnly the 949110 line is a "Warning." without
+# [client IP] at the start, so nothing matches and nothing gets banned.
+#
+# Test a line without touching the running engine (explain reads the files fresh):
+#   cscli explain --file <file with one 949110 line> --type modsecurity
+onsuccess: next_stage
+filter: "evt.Parsed.program == 'modsecurity'"
+name: vaultwarden/modsec-verdict
+description: "ModSecurity block verdict (949110), whatever the URL contains"
+pattern_syntax:
+  MODSEC_SCORE: 'Matched "Operator .Ge. with parameter .%{INT}. against variable .TX:BLOCKING_INBOUND_ANOMALY_SCORE. \(Value: .%{INT}. \)'
+nodes:
+  - grok:
+      pattern: '^%{NGINXERRTIME:time} \[error\] %{INT}#%{INT}: \*%{INT} \[client %{IP:remote_addr}\] ModSecurity: Access denied with code %{INT:http_code} \(phase %{INT:phase}\)\. %{MODSEC_SCORE:modsecmessage} \[file "[^"]+"\] \[line "%{INT}"\] \[id "%{INT:ruleid}"\]'
+      apply_on: message
+      statics:
+        - meta: log_type
+          value: modsecurity
+        - meta: source_ip
+          expression: evt.Parsed.remote_addr
+        - target: evt.StrTime
+          expression: evt.Parsed.time
+        - meta: rule_id
+          expression: evt.Parsed.ruleid
+        - meta: modsec_phase
+          expression: evt.Parsed.phase
+        - meta: http_code
+          expression: evt.Parsed.http_code

@@ -130,7 +130,8 @@ vaultwarden/
 │   │   ├── bunkerweb.yaml                     # Tails BunkerWeb access/error/modsec_audit logs
 │   │   └── vaultwarden.yaml                   # Tails Vaultwarden's vaultwarden.log
 │   ├── parsers/
-│   │   └── vaultwarden-logs.yaml              # Custom parser (based on Dominic-Wagner's hub collection)
+│   │   ├── vaultwarden-logs.yaml              # Custom parser (based on Dominic-Wagner's hub collection)
+│   │   └── modsec-verdict.yaml                # ModSecurity block verdicts from error.log (replaces the hub's modsecurity parser)
 │   ├── scenarios/
 │   │   ├── vaultwarden-bf.yaml                # Custom bf + user-enum scenarios (tightened thresholds)
 │   │   └── modsec-high-anomaly.yaml           # Bans on CRS anomaly score >= 10 (ModSecurity attacks)
