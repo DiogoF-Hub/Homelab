@@ -46,7 +46,7 @@ The manifest records:
 
 ## **Replication**
 
-* Daily replication to **TrueNAS (local)** and **Hetzner Storage Box (cloud)** via `truenas-script.sh`
+* Daily replication to **TrueNAS (local)** and **Hetzner Storage Box (cloud)** via `truenas-script.sh`, with weekly read-only snapshots of the Storage Box that TrueNAS can't delete ([`../../truenas/README.md`](../../truenas/README.md))
 * Restricted SSH user for backup access, limiting exposure
 * 90-day retention on TrueNAS and Hetzner; 30-day retention on the source VM
 
