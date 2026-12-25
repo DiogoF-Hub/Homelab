@@ -13,8 +13,8 @@
     "First match wins: specific exploits first, the generic scan categories last.",
     "The generic ones carry a 'none' on injection-type attacks so a real RCE / SQLi that happens to hit",
     "a .php path or carry a scanner header still counts as new and pings.",
-    "Built from 7 days of real traffic (2026-11-11..18), then extended 2026-11-19 from the 60-day archive that",
-    "scripts/root_scripts/modsec-archive.sh keeps in /srv/logs/modsec-archive/ (~21k records, all named after that pass",
+    "Built from 7 days of real traffic (2026-11-11..18), then extended 2026-11-19 from a 60-day archive of",
+    "modsec_audit.log on the VM (dropped 2026-12-25, Wazuh keeps the same records for 180 days; ~21k records, all named after that pass",
     "except own curl tests and 2 cookie false positives). Entries marked 'not seen yet' are well-known extras."
   ],
   "attacks": [

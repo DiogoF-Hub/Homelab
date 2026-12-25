@@ -146,8 +146,7 @@ vaultwarden/
     │   ├── backup.sh                          # tar → age-encrypt → minisign-sign → bundle → retention
     │   ├── docker-update.sh                   # Per-service podman image pulls (3× retry)
     │   ├── system-update.sh                   # apt update/upgrade/dist-upgrade/autoremove
-    │   ├── reboot.sh                          # Always reboots after safety gates pass
-    │   └── modsec-archive.sh                  # Own cron line (03:15), NOT main.sh: copies rotated modsec_audit .gz into a 60-day archive + weekly rule-count snapshot
+    │   └── reboot.sh                          # Always reboots after safety gates pass
     ├── setups_scripts/                        # One-time installers run by root during VM rebuild + on version bumps
     │   ├── setup-age.sh                       # Pins age binaries (Linux + Windows) into /srv/tools/age/<ver>/
     │   └── setup-minisign.sh                  # Pins minisign binaries (Linux + Windows) into /srv/tools/minisign/<ver>/
