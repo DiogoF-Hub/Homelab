@@ -5,9 +5,6 @@
 # ================================
 deb.debian.org
 security.debian.org
-metadata.ftp-master.debian.org
-debian.map.fastlydns.net
-.debian.pool.ntp.org
 # bugs.debian.org is queried by apt-listbugs (installed during the Lynis
 # hardening pass) before each apt install/upgrade. Without this, the BTS
 # lookup is denied and apt-listbugs silently skips, so any critical/grave
@@ -22,27 +19,15 @@ bugs.debian.org
 security-tracker.debian.org
 
 # ================================
-# Let's Encrypt (ACME + OCSP + issuer certs)
+# Let's Encrypt (ACME)
 # ================================
 acme-v02.api.letsencrypt.org
-acme-staging-v02.api.letsencrypt.org
-# OCSP responders (r10/r11 = RSA, e5/e6 = ECDSA) and issuer CA chain
-# (x1/x2.c.lencr.org). Needed because BunkerWeb does its own ACME + OCSP
-# stapling on every served cert; not handled externally by certbot anymore.
-.lencr.org
 
 # ================================
-# Cloudflare / Cloudflared Tunnel
+# Cloudflare (api. = DNS-01 for the certificate)
 # ================================
-# .argotunnel.com (apex) covers the apex itself plus every subdomain:
-# update., protocol-v2., region1.v2., region2.v2., cfd-features., and
-# the DNS-SD-style SRV names cloudflared invents on its own (e.g.
-# _v2-origintunneld._tcp.argotunnel.com). Cloudflare adds new endpoint
-# patterns over time, so allowlisting individual subdomains was brittle.
 cloudflare.com
-www.cloudflare.com
 api.cloudflare.com
-.argotunnel.com
 # Disabled 2026-11-25: anyone can create an R2 bucket under this name, and
 # Wazuh shows no Vault VM traffic to it (all traffic checked since 2026-10-27,
 # denials since 2026-07-13). If the cf-tunnel compose variant ever needs it,
@@ -54,14 +39,12 @@ api.cloudflare.com
 # ================================
 auth.docker.io
 registry-1.docker.io
-download.docker.com
 # Docker Hub serves image blobs from two CDN hostnames, Cloudflare and
 # AWS CloudFront. Despite looking like typos of each other, both are real
 # and a pull lands on either depending on routing; need both or image
 # downloads fail intermittently (TCP_DENIED on whichever one is missing).
 production.cloudflare.docker.com
 production.cloudfront.docker.com
-dl-cdn.alpinelinux.org
 
 # ================================
 # GitHub / Dev tools
@@ -76,24 +59,8 @@ github.com
 api.github.com
 raw.githubusercontent.com
 release-assets.githubusercontent.com
-objects.githubusercontent.com
-codeload.github.com
-avatars.githubusercontent.com
 ghcr.io
 pkg-containers.githubusercontent.com
-
-# ================================
-# Go ecosystem
-# ================================
-# Was required when CrowdSec's Cloudflare Worker bouncer was built on the host.
-# Unused by the new stack (CrowdSec is containerized, bouncing done by
-# BunkerWeb's built-in plugin). Left in so any future host-side Go tooling
-# still works; safe to prune if you prefer a tighter surface.
-proxy.golang.org
-sum.golang.org
-golang.org
-go.googlesource.com
-pkg.go.dev
 
 # ================================
 # BunkerWeb: project infrastructure
@@ -150,22 +117,12 @@ www.dan.me.uk
 .crowdsec.net
 
 # ================================
-# Vaultwarden: Bitwarden icon service
-# ================================
-# Required because ICON_SERVICE=bitwarden is set in the compose files. Single
-# known host instead of Vaultwarden fetching favicons from every arbitrary
-# website a user saves a login for.
-icons.bitwarden.net
-
-# ================================
 # Other packages / repos
 # ================================
-packagecloud.io
 # Disabled 2026-11-25: anyone can create a CloudFront distribution, and Wazuh
 # shows no Vault VM traffic to it (same check as .r2.cloudflarestorage.com).
 # Docker Hub's CloudFront host is allowed by name above.
 #.cloudfront.net
-dl.google.com
 
 # ================================
 # Wazuh agent: apt repo for install + updates
@@ -193,6 +150,68 @@ hc-ping.com
 .mailjet.com
 
 # ================================
-# Your services
+# SWITCHED OFF, trial since 2026-12-25
 # ================================
-test.example.com
+# Not used once in a month of Vault VM traffic (Wazuh, 2026-11-25 to
+# 2026-12-25), so the VM doesn't need a way out there. Same names in
+# vault_domains_allow_dns.txt.
+#
+# To bring one back, move its line up into the section it came from (noted
+# below, add the section again if it's gone) and take the # away:
+#   in both files, then `sudo systemctl reload squid` on dmz-gw and
+#   update gravity (.names: switch the regex on in the Pi-hole UI).
+# If something still needs one, Discord says which: #squid for the proxy,
+# the DNS alert for Pi-hole.
+#
+# from "Debian system updates":
+#   apt changelogs:
+#metadata.ftp-master.debian.org
+#   CDN name behind deb.debian.org:
+#debian.map.fastlydns.net
+#   time servers; the VM asks OPNsense:
+#.debian.pool.ntp.org
+#
+# from "Let's Encrypt":
+#   test server, only for dry runs:
+#acme-staging-v02.api.letsencrypt.org
+#   OCSP + issuer certs; the renewal around 2026-12-23 didn't need it:
+#.lencr.org
+#
+# from "Cloudflare / Cloudflared Tunnel":
+#www.cloudflare.com
+#   only for the cf-tunnel compose variant, which needs it back; apex + all subdomains on purpose, cloudflared keeps adding new ones:
+#.argotunnel.com
+#
+# from "Docker / Podman / Containers":
+#   Docker's own packages; this is Podman:
+#download.docker.com
+#dl-cdn.alpinelinux.org
+#
+# from "GitHub / Dev tools":
+#   older release downloads, release-assets. took over:
+#objects.githubusercontent.com
+#   source archives:
+#codeload.github.com
+#   profile pictures:
+#avatars.githubusercontent.com
+#
+# from "Go ecosystem":
+#   built CrowdSec's Cloudflare Worker bouncer on the host, long gone:
+#proxy.golang.org
+#sum.golang.org
+#golang.org
+#go.googlesource.com
+#pkg.go.dev
+#
+# from "Vaultwarden: Bitwarden icon service":
+#   ICON_SERVICE=bitwarden: the clients fetch the icons, the server only redirects:
+#icons.bitwarden.net
+#
+# from "Other packages / repos":
+#   CrowdSec's apt repo, it's a container here; anyone can open an account and upload:
+#packagecloud.io
+#dl.google.com
+#
+# from "Your services":
+#   placeholder:
+#test.example.com

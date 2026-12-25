@@ -25,7 +25,7 @@ Previously, domain access was restricted using firewall rules with domain allowl
 * Domain allowlisting is managed via `dmz-gw/squid/vault_domains_allow_proxy.txt` and enforced by `dmz-gw/squid/squid.conf`
 * `dmz-gw/squid/squid.conf` implements a **whitelist-only** approach: allows access to listed domains, blocks everything else
 
-The allowlist covers Debian apt + container registries + Cloudflare + GitHub (for binary pinning) + BunkerWeb's blacklist feeds + DB-IP (country MMDB) + CrowdSec's hub & community blocklist + `icons.bitwarden.net` (Vaultwarden's icon redirect target) + Mailjet SMTP + Wazuh agent feeds. See `dmz-gw/squid/vault_domains_allow_proxy.txt` for the canonical list with rationale per entry.
+The allowlist covers Debian apt + container registries + Cloudflare + GitHub (for binary pinning) + BunkerWeb's blacklist feeds + DB-IP (country MMDB) + CrowdSec's hub & community blocklist + Mailjet SMTP + Wazuh agent feeds. 21 names nobody used in a month are switched off since 2026-12-25; both lists keep them in a commented block at the end, with the section they came from. See `dmz-gw/squid/vault_domains_allow_proxy.txt` for the canonical list with rationale per entry.
 
 ### **System-Wide Proxy Configuration**
 

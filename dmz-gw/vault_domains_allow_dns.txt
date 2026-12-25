@@ -60,18 +60,14 @@
 # === Debian system updates ===
 deb.debian.org
 security.debian.org
-metadata.ftp-master.debian.org
-debian.map.fastlydns.net
 bugs.debian.org
 security-tracker.debian.org
 
-# === Let's Encrypt (ACME endpoints; OCSP / issuer chain is in apex section) ===
+# === Let's Encrypt (ACME) ===
 acme-v02.api.letsencrypt.org
-acme-staging-v02.api.letsencrypt.org
 
-# === Cloudflare / Cloudflared Tunnel (argotunnel.com + R2 are in apex section) ===
+# === Cloudflare (api. = DNS-01 for the certificate) ===
 cloudflare.com
-www.cloudflare.com
 api.cloudflare.com
 
 # === Docker / Podman / Containers ===
@@ -79,47 +75,25 @@ api.cloudflare.com
 # other); Docker Hub uses both, so allow both.
 auth.docker.io
 registry-1.docker.io
-download.docker.com
 production.cloudflare.docker.com
 production.cloudfront.docker.com
-dl-cdn.alpinelinux.org
 
 # === GitHub / Dev tools ===
 github.com
 api.github.com
 raw.githubusercontent.com
 release-assets.githubusercontent.com
-objects.githubusercontent.com
-codeload.github.com
-avatars.githubusercontent.com
 ghcr.io
 pkg-containers.githubusercontent.com
 
-# === Go ecosystem ===
-proxy.golang.org
-sum.golang.org
-golang.org
-go.googlesource.com
-pkg.go.dev
-
 # === BunkerWeb: Tor exit node list ===
 www.dan.me.uk
-
-# === Vaultwarden: Bitwarden icon service ===
-icons.bitwarden.net
-
-# === Other packages / repos ===
-packagecloud.io
-dl.google.com
 
 # === Wazuh agent: apt repo for install + updates ===
 packages.wazuh.com
 
 # === Healthchecks.io: backup deadman's switch ===
 hc-ping.com
-
-# === Your services ===
-test.example.com
 
 # ================================================================
 # APEX (manual regex, add via Domain Management -> Allow Regex)
@@ -130,9 +104,9 @@ test.example.com
 # group. Listed here so the source of truth lives
 # in the repo even though Pi-hole stores the deployed copy.
 #
-#   (^|\.)debian\.pool\.ntp\.org$        # Debian NTP pool (0./1./2./3.)
-#   (^|\.)lencr\.org$                    # Let's Encrypt OCSP + issuer chain (r10/r11/e5/e6/x1/x2)
-#   (^|\.)argotunnel\.com$               # Cloudflared tunnel (region1./region2./protocol-v2./update./cfd-features./_v2-origintunneld._tcp/...)
+#   (^|\.)debian\.pool\.ntp\.org$        # SWITCHED OFF 2026-12-25 (see the end). Debian NTP pool (0./1./2./3.)
+#   (^|\.)lencr\.org$                    # SWITCHED OFF 2026-12-25 (see the end). Let's Encrypt OCSP + issuer chain (r10/r11/e5/e6/x1/x2)
+#   (^|\.)argotunnel\.com$               # SWITCHED OFF 2026-12-25 (see the end). Cloudflared tunnel (region1./region2./protocol-v2./update./cfd-features./_v2-origintunneld._tcp/...)
 #   (^|\.)r2\.cloudflarestorage\.com$    # Cloudflare R2 bucket-prefix subdomains (not on dmz-gw since 2026-11-25: unused, anyone can create a bucket)
 #   (^|\.)bunkerity\.com$                # BunkerWeb assets / blacklist feeds (apex + subs)
 #   (^|\.)bunkerweb\.io$                 # BunkerWeb update + telemetry (apex + subs)
@@ -145,3 +119,70 @@ test.example.com
 #   (^|\.)in-addr\.arpa$                 # IPv4 reverse DNS (libc rDNS on every connect); broad but rDNS is informational only
 #   (^|\.)ip6\.arpa$                     # IPv6 reverse DNS (same)
 #   (^|\.)vaultwarden-home(\.localdomain)?$ # VM's own hostname. Most libc lookups (logging, self-URLs) get .localdomain appended via /etc/resolv.conf's search directive, but some callers query the bare label directly (Go/Rust binaries that bypass nsswitch, or anything with ndots:0). Made the suffix optional so both `vaultwarden-home` and `vaultwarden-home.localdomain` resolve via Pi-hole's conditional forward to OPNsense (DHCP-leases known there).
+
+# ================================================================
+# SWITCHED OFF, trial since 2026-12-25
+# ================================================================
+# Not used once in a month of Vault VM traffic (Wazuh, 2026-11-25 to
+# 2026-12-25), so the VM doesn't need a way out there. Same names in
+# squid/vault_domains_allow_proxy.txt.
+#
+# To bring one back, move its line up into the section it came from (noted
+# below, add the section again if it's gone) and take the # away:
+#   in both files, push, update gravity, reload Squid. The three that
+#   start with a dot are regexes: switch them on in the Pi-hole UI.
+# If something still needs one, Discord says which: #squid for the proxy,
+# the DNS alert for Pi-hole.
+#
+# from "Debian system updates":
+#   apt changelogs:
+#metadata.ftp-master.debian.org
+#   CDN name behind deb.debian.org:
+#debian.map.fastlydns.net
+#   time servers; the VM asks OPNsense:
+#.debian.pool.ntp.org
+#
+# from "Let's Encrypt":
+#   test server, only for dry runs:
+#acme-staging-v02.api.letsencrypt.org
+#   OCSP + issuer certs; the renewal around 2026-12-23 didn't need it:
+#.lencr.org
+#
+# from "Cloudflare / Cloudflared Tunnel":
+#www.cloudflare.com
+#   only for the cf-tunnel compose variant, which needs it back; apex + all subdomains on purpose, cloudflared keeps adding new ones:
+#.argotunnel.com
+#
+# from "Docker / Podman / Containers":
+#   Docker's own packages; this is Podman:
+#download.docker.com
+#dl-cdn.alpinelinux.org
+#
+# from "GitHub / Dev tools":
+#   older release downloads, release-assets. took over:
+#objects.githubusercontent.com
+#   source archives:
+#codeload.github.com
+#   profile pictures:
+#avatars.githubusercontent.com
+#
+# from "Go ecosystem":
+#   built CrowdSec's Cloudflare Worker bouncer on the host, long gone:
+#proxy.golang.org
+#sum.golang.org
+#golang.org
+#go.googlesource.com
+#pkg.go.dev
+#
+# from "Vaultwarden: Bitwarden icon service":
+#   ICON_SERVICE=bitwarden: the clients fetch the icons, the server only redirects:
+#icons.bitwarden.net
+#
+# from "Other packages / repos":
+#   CrowdSec's apt repo, it's a container here; anyone can open an account and upload:
+#packagecloud.io
+#dl.google.com
+#
+# from "Your services":
+#   placeholder:
+#test.example.com
