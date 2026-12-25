@@ -29,6 +29,8 @@
 #   - nginx check: old -> new version in the report when it was updated
 #     (Discord @s on it), and a problem when nginx isn't running or
 #     its config test fails at the end of the run
+#   - DNS check: a problem when the encrypted DNS (dnscrypt-proxy) doesn't
+#     answer, the VPS is then on the unencrypted backup
 #   - 30-day log retention
 #   - reboot only if needed: a package wrote /var/run/reboot-required,
 #     or needrestart reports a newer kernel than the running one
@@ -403,6 +405,27 @@ fi
 if ! systemctl is-active --quiet nginx; then
     log "ERROR: nginx is not running"
     MAINT_ERRORS+=("nginx is not running, the vault is unreachable")
+fi
+
+# ---- encrypted DNS check -------------------------------------------------
+# /etc/resolv.conf has dnscrypt-proxy (127.0.2.1) first and plain Quad9 as a
+# backup. When dnscrypt-proxy breaks, everything keeps working, just
+# unencrypted, so nobody would notice. Ask it directly, with one retry: it
+# may only just have been restarted. Its cache is off (dnscrypt-proxy.toml),
+# so an answer means the connection to Quad9 really works.
+
+MAINT_STEP="DNS check"
+dns_encrypted() {
+    local out
+    [[ "$(grep -m 1 '^nameserver' /etc/resolv.conf)" == "nameserver 127.0.2.1" ]] || return 1
+    out=$(timeout 15 dnscrypt-proxy -config /etc/dnscrypt-proxy/dnscrypt-proxy.toml \
+        -resolve dns.quad9.net,127.0.2.1:53 2>&1) || return 1
+    [[ "$out" =~ IPv4\ addresses:\ [0-9] ]]
+}
+log "encrypted DNS test (dnscrypt-proxy)"
+if ! dns_encrypted && ! { sleep 5; dns_encrypted; }; then
+    log "ERROR: dnscrypt-proxy doesn't answer or isn't first in /etc/resolv.conf"
+    MAINT_ERRORS+=("encrypted DNS (dnscrypt-proxy) is not working, lookups go out unencrypted")
 fi
 
 # ---- log retention -------------------------------------------------------

@@ -215,7 +215,8 @@ and every lookup waits for two dead servers.
    `network: {config: disabled}`.
 3. DNS: add this line to `/etc/dhcpcd.conf`. It replaces the servers that
    come with the DHCP lease (Hetzner's) with Quad9, same service as the
-   Pi-hole upstream at home:
+   Pi-hole upstream at home. Plain DNS on port 53; with the next section
+   it's only the backup:
 
    ```
    static domain_name_servers=9.9.9.9 149.112.112.112
@@ -223,6 +224,40 @@ and every lookup waits for two dead servers.
 
 After the reboot `/etc/resolv.conf` lists only those two and
 `ip -6 addr show scope global` is empty.
+
+### Encrypted DNS (DoH)
+
+`dnscrypt-proxy` from Debian's own repo sends the lookups to Quad9 over
+HTTPS, so Hetzner can't read or change them. It only listens on
+`127.0.2.1:53`. `/etc/resolv.conf` has it first and plain Quad9 after it,
+so if it breaks the VPS still has DNS.
+
+1. Keep the backup servers. By default `resolvconf` drops every server
+   listed after a local one, and the VPS would have no DNS at all when
+   `dnscrypt-proxy` is down. The timeout makes the switch take 2 s
+   instead of 5:
+
+   ```bash
+   echo 'TRUNCATE_NAMESERVER_LIST_AFTER_LOOPBACK_ADDRESS=no' | sudo tee /etc/default/resolvconf
+   echo 'options timeout:2' | sudo tee /etc/resolvconf/resolv.conf.d/base
+   ```
+
+2. `sudo apt install dnscrypt-proxy` (not `dnsproxy`, that's an old,
+   unrelated program).
+3. [`dnscrypt-proxy/dnscrypt-proxy.toml`](dnscrypt-proxy/dnscrypt-proxy.toml)
+   -> `/etc/dnscrypt-proxy/dnscrypt-proxy.toml` (the package default uses
+   Cloudflare and logs every lookup), then
+   `sudo systemctl restart dnscrypt-proxy && sudo resolvconf -u`.
+4. Check:
+
+   ```bash
+   grep -v '^#' /etc/resolv.conf   # 127.0.2.1, then the two Quad9 addresses
+   sudo journalctl -u dnscrypt-proxy -n 20 --no-pager | grep 'OK (DoH)'
+   ```
+
+When it breaks, everything keeps working on the unencrypted backup, so
+`scripts/main.sh` asks it directly every night and the Discord report
+goes to degraded when it doesn't answer.
 
 ### SSH hardening
 
@@ -1373,6 +1408,8 @@ config-management push.
   [`crowdsec/crowdsec-firewall-bouncer.override.conf`](crowdsec/crowdsec-firewall-bouncer.override.conf):
   the bouncer's nftables tables (ban drop on every port except WireGuard
   51820/udp) and the systemd drop-in that loads them before every start
+- [`dnscrypt-proxy/dnscrypt-proxy.toml`](dnscrypt-proxy/dnscrypt-proxy.toml):
+  encrypted DNS (DoH to Quad9), plain Quad9 is the backup
 - [`scripts/main.sh`](scripts/main.sh) +
   [`scripts/root_crontab.txt`](scripts/root_crontab.txt): nightly
   apt cycle + reboot only when needed, see "Automated maintenance + log

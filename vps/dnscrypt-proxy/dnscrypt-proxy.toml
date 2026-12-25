@@ -1,0 +1,34 @@
+# dnscrypt-proxy on the VPS: DNS lookups go to Quad9 over HTTPS (DoH) instead
+# of in plain text. Package from Debian (apt), updated by the nightly main.sh.
+#
+# Deploy to: /etc/dnscrypt-proxy/dnscrypt-proxy.toml
+#
+# /etc/resolv.conf asks this first (127.0.2.1) and plain Quad9 after it, so a
+# broken dnscrypt-proxy never leaves the VPS without DNS. Nobody would notice
+# the lookups going out unencrypted again, so main.sh checks it every night.
+# Full setup in vps/README.md, "Encrypted DNS (DoH)".
+
+# Empty on purpose: systemd's dnscrypt-proxy.socket opens 127.0.2.1:53.
+listen_addresses = []
+
+# Same service as the Pi-hole upstream at home. No public server list
+# ([sources]), both servers are written out below.
+server_names = ['quad9-1', 'quad9-2']
+
+# Give up after 2 s, so the plain backup takes over quickly.
+timeout = 2000
+
+# Off: with a dead connection it keeps handing out old answers, which would
+# fool the nightly check. The VPS only does a few lookups anyway.
+cache = false
+
+# No query log (the package default writes one).
+
+# Each stamp is the address, dns.quad9.net and /dns-query in one string, so
+# no lookup is needed to find the DNS server itself. The certificate still
+# has to match dns.quad9.net. 9.9.9.9 and 149.112.112.112:
+[static]
+  [static.'quad9-1']
+  stamp = 'sdns://AgMAAAAAAAAABzkuOS45LjkADWRucy5xdWFkOS5uZXQKL2Rucy1xdWVyeQ'
+  [static.'quad9-2']
+  stamp = 'sdns://AgMAAAAAAAAADzE0OS4xMTIuMTEyLjExMgANZG5zLnF1YWQ5Lm5ldAovZG5zLXF1ZXJ5'
