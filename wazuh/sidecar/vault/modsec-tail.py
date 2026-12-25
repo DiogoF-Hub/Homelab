@@ -354,8 +354,12 @@ AUDIT_TS_RE = re.compile(r"^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d
 ERR_HEAD_RE = re.compile(r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\] (\d+#\d+): \*(\d+) (.*)$")
 # "<message>" = "[ACCESS] denied access from dnsbl : IP is blacklisted by ..., client: ..."
 DENY_RE = re.compile(r"^\[([A-Z_]+)\] denied access from (\S+) : (.*)$")
-# nginx's own context suffix. The LAST match wins: the reason text comes
-# first and could contain the same words.
+# nginx's own context suffix. The FIRST match wins: the Referer comes at the
+# end of the line, unescaped, so it can carry a second, fake one.
+# Exception: the limit plugin's reason has the URL in it, also the visitor's
+# text and before the real suffix. That reason starts with the real address
+# ("client IP 1.2.3.4 is limited for URL ..."), so the suffix has to match it.
+REASON_IP_RE = re.compile(r"^client IP (\S+) ")
 CTX_RE = re.compile(r', client: ([^,\s]+), server: ([^,]*), request: "')
 REQ_RE = re.compile(r'^(.*?)"(?=, (?:upstream|host|referrer): |$)')
 HOST_RE = re.compile(r', host: "([^"]*)"')
@@ -364,6 +368,7 @@ REF_RE = re.compile(r', referrer: "([^"]*)"')
 # What may be spliced into a lookup command. Anything else -> left out.
 UID_OK = re.compile(r"^[0-9]+\.[0-9]+$")
 CONN_OK = re.compile(r"^[0-9]+#[0-9]+: \*[0-9]+$")
+IP_OK = re.compile(r"^[0-9A-Fa-f:.]+$")
 
 # ---------------------------------------------------------------------
 # Lookup command pieces (shell text, single-quoted where used: none of
@@ -509,9 +514,14 @@ def unique(items):
     return list(dict.fromkeys(i for i in items if i))
 
 def norm_ip(value):
-    """Canonical text form of an IP, or "" if it isn't one."""
+    """Canonical text form of an IP, or "" if it isn't one. IPv6 zones
+    (fe80::1%eth0) are refused: Python takes ANY text after the %, quotes and
+    ; included, and this goes into the lookup commands."""
+    text = str(value).strip()
+    if not IP_OK.match(text):
+        return ""
     try:
-        return str(ipaddress.ip_address(str(value).strip()))
+        return str(ipaddress.ip_address(text))
     except ValueError:
         return ""
 
@@ -609,9 +619,11 @@ def parse_deny(raw):
     phase, plugin, rest = deny.groups()
 
     reason, client, server, request, tail, truncated = rest, "", "", "", "", False
-    ctx = None
-    for ctx in CTX_RE.finditer(rest):
-        pass
+    named = REASON_IP_RE.match(rest)
+    if named:
+        client = named.group(1)
+    ctx = next((c for c in CTX_RE.finditer(rest)
+                if not named or c.group(1) == client), None)
     if ctx:
         reason = rest[:ctx.start()]
         client, server = ctx.group(1), ctx.group(2)
