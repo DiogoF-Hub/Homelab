@@ -189,7 +189,7 @@ The BunkerWeb admin Web UI listens on `192.168.50.3:7000`, the [CrowdSec Web UI]
 
 ### Active today (DNS-side, works regardless of proxy mode)
 
-* **DNS CAA records enforced** to restrict certificate issuance to only trusted Certificate Authorities, preventing unauthorized SSL/TLS certificates for the domain
+* **DNS CAA records enforced**: only Let's Encrypt may issue for the domain, and only through DNS-01 (`validationmethods=dns-01`, since 2026-12-25), so a compromised VPS can't get its own certificate over HTTP. Values in [`../../vps/README.md`](../../vps/README.md) § DNS records
 * **HSTS Preload enabled**: submitted the domain to [hstspreload.org](https://hstspreload.org/) so browsers enforce HSTS-by-default on first visit. The HSTS response header itself is now set by **BunkerWeb at home** (see `bunkerweb/custom-configs/server-http/headers-passthrough-apply.conf`); Cloudflare doesn't add it any more since it's grey-cloud. Preload also requires the bare apex to serve HTTPS, which BunkerWeb handles as a second service (see [Apex domain](bunkerweb.md#apex-domain-hsts-preload))
 * **DNSSEC enabled**: the domain uses DNSSEC (Domain Name System Security Extensions) to cryptographically sign DNS records, protecting against DNS spoofing and ensuring the authenticity of DNS responses
 * **Certificate Transparency Monitoring** at Cloudflare to receive alerts on new certificate issuance for the zone (works regardless of proxy mode)

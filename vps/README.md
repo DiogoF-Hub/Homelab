@@ -39,7 +39,9 @@ the VPS approach delivers that cf-tunnel can't:
   raw TCP passthrough only. The Let's Encrypt private key lives in
   the home BunkerWeb container and is the only thing on the planet
   that can decrypt the TLS streams to plaintext. A VPS compromise
-  yields ciphertext + traffic metadata, nothing decryptable.
+  yields ciphertext + traffic metadata, nothing decryptable. That needs
+  the CAA record below: without it, a hacked VPS could pass Let's
+  Encrypt's HTTP check and get its own valid certificate.
 - **No third-party visibility into request bodies**: even the
   hosting provider (Hetzner) only sees encrypted bytes flowing
   through their network. There is no plaintext interception layer
@@ -182,6 +184,23 @@ Two records, both proxied OFF (grey cloud). No AAAA on purpose, see
 |------|------|-------|-------|-----|
 | A | `vault.example.com` | `<vps_public_ipv4>` | DNS only | Auto |
 | A | `example.com` (apex, `@`) | `<vps_public_ipv4>` | DNS only | Auto |
+
+Plus the CAA records on the apex (the vault hostname inherits them):
+
+| Tag | Value |
+|-----|-------|
+| `issue` ("Only allow specific hostnames") | `letsencrypt.org; validationmethods=dns-01` |
+| `issuewild` ("Only allow wildcards") | `letsencrypt.org` |
+| `iodef` | `mailto:<your contact address>` |
+
+`validationmethods=dns-01` is the important part (since 2026-12-25). All
+web traffic for the domain lands on the VPS, so whoever controls it could
+answer an HTTP-01 or TLS-ALPN-01 challenge and get a valid certificate.
+DNS-01 needs the Cloudflare zone, which the VPS has no access to, and
+it's what BunkerWeb uses for the renewals anyway. Keep a single `issue`
+record: a second plain `letsencrypt.org` one would allow every method
+again. Wildcards are DNS-01 only at Let's Encrypt, so `issuewild` doesn't
+need it. Check: `dig +short CAA example.com @1.1.1.1`.
 
 The apex records exist only for HSTS preload: hstspreload.org requires
 the bare domain itself to serve HTTPS with the HSTS header, and drops
