@@ -1141,7 +1141,9 @@ from. Every implementation detail (group ownership, ACLs, dir perms) is
 fine as long as the resulting access pattern matches:
 
 - ✅ `fetcher` can read every file under `/srv/backups/` and
-      `/srv/logs/{main,backup,docker,system}/`
+      `/srv/logs/{main,backup,docker,system}/`. For the backups:
+      `sudo chown root:fetcher /srv/backups && sudo chmod 750 /srv/backups`,
+      so no other user on the VM gets in
 - ❌ `fetcher` cannot write anywhere
 - ❌ `fetcher` cannot read `/srv/vw-data/`, `/srv/vw-logs/`,
       `/srv/bw-logs/`, the compose files, or anything under `/root/`

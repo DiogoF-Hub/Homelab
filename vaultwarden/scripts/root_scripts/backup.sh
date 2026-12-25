@@ -3,6 +3,10 @@
 # backup.sh: tar /srv/vw-data, encrypt with age, sign with minisign (if
 # enabled), package into a self-contained bundle, apply retention.
 #
+# Everything is built in a root-only work folder (WORK_DIR). The tar in there
+# is NOT encrypted, and /srv/backups is readable by `fetcher` (TrueNAS), so
+# only the finished bundle ever goes there.
+#
 # Runnable standalone:   sudo /root/vault/root_scripts/backup.sh
 # Called from main.sh:   /root/vault/root_scripts/backup.sh
 #
@@ -18,6 +22,12 @@ source "$(dirname "$(readlink -f "$0")")/lib.sh"
 
 PHASE_LOG="$BACKUP_LOG"
 status_init "backup"
+
+# Deleted however the script ends (after the status line, which needs the
+# exit code first). Only a crash or a kill -9 can leave it behind: still
+# root-only, and the next run deletes it before starting.
+WORK_DIR="${ROOT_VAULT_DIR}/.backup-work"
+trap '__status_on_exit; rm -rf "$WORK_DIR"' EXIT
 
 require_root
 require_cmd tar
@@ -50,18 +60,22 @@ stop_containers
 
 # --- paths for this run ----------------------------------------------------
 
+rm -rf "$WORK_DIR"
+mkdir -m 700 "$WORK_DIR"
+
 ARCHIVE_NAME="vw-data-backup-${TODAY_DATE}.tar.gz"
-ARCHIVE_PATH="${BACKUP_DIR}/${ARCHIVE_NAME}"
+ARCHIVE_PATH="${WORK_DIR}/${ARCHIVE_NAME}"
 ENCRYPTED_ARCHIVE="${ARCHIVE_PATH}.age"
 # .minisig2 = minisign 2.x SLH-DSA signature (post-quantum, since
 # 2026-12-10); older bundles carry an Ed25519 .minisig instead
 SIGNATURE_FILE="${ENCRYPTED_ARCHIVE}.minisig2"
-MANIFEST="${BACKUP_DIR}/manifest-${TODAY_DATE}.txt"
+MANIFEST="${WORK_DIR}/manifest-${TODAY_DATE}.txt"
 
-BUNDLE_AGE_BINARY="${BACKUP_DIR}/age"
-BUNDLE_AGE_BINARY_WIN="${BACKUP_DIR}/age.exe"
-BUNDLE_MINISIGN_BINARY="${BACKUP_DIR}/minisign"
-BUNDLE_MINISIGN_BINARY_WIN="${BACKUP_DIR}/minisign.exe"
+BUNDLE_AGE_BINARY="${WORK_DIR}/age"
+BUNDLE_AGE_BINARY_WIN="${WORK_DIR}/age.exe"
+BUNDLE_MINISIGN_BINARY="${WORK_DIR}/minisign"
+BUNDLE_MINISIGN_BINARY_WIN="${WORK_DIR}/minisign.exe"
+WORK_BUNDLE="${WORK_DIR}/vaultwarden-backup-bundle-${TODAY_DATE}.tar.gz"
 FINAL_BUNDLE="${BACKUP_DIR}/vaultwarden-backup-bundle-${TODAY_DATE}.tar.gz"
 
 # --- tar + encrypt ---------------------------------------------------------
@@ -163,19 +177,21 @@ log "packaging final bundle"
 BUNDLE_FILES=("$(basename "$ENCRYPTED_ARCHIVE")" "$(basename "$MANIFEST")" "age" "age.exe")
 $SIGN_BACKUPS && BUNDLE_FILES+=("$(basename "$SIGNATURE_FILE")" "minisign" "minisign.exe")
 
-tar -czvf "$FINAL_BUNDLE" -C "$BACKUP_DIR" "${BUNDLE_FILES[@]}" >> "$PHASE_LOG" 2>&1 \
+tar -czvf "$WORK_BUNDLE" -C "$WORK_DIR" "${BUNDLE_FILES[@]}" >> "$PHASE_LOG" 2>&1 \
     || fail "final bundle creation failed" 14
+mv "$WORK_BUNDLE" "$FINAL_BUNDLE" \
+    || fail "could not move the final bundle to $BACKUP_DIR" 14
 
 BUNDLE_SIZE=$(du -h "$FINAL_BUNDLE" | awk '{print $1}')
 log "final bundle written to $FINAL_BUNDLE ($BUNDLE_SIZE)"
 PHASE_KV+=("bundle=$(basename "$FINAL_BUNDLE")" "size=$BUNDLE_SIZE")
 
 # --- cleanup intermediates -------------------------------------------------
+# The exit trap would do it too, but there's no reason to keep the
+# unencrypted tar around for the rest of the script.
 
 log "cleaning intermediate files"
-rm -f "$ARCHIVE_PATH" "$ENCRYPTED_ARCHIVE" "$SIGNATURE_FILE" "$MANIFEST" \
-      "$BUNDLE_AGE_BINARY" "$BUNDLE_AGE_BINARY_WIN" \
-      "$BUNDLE_MINISIGN_BINARY" "$BUNDLE_MINISIGN_BINARY_WIN"
+rm -rf "$WORK_DIR"
 
 # --- check for newer upstream releases (informational only) ---------------
 #
