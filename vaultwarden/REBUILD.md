@@ -1305,8 +1305,8 @@ WireGuard tunnel back to OPNsense, nginx as a raw TCP **stream
 proxy** with **PROXY protocol** for real-IP preservation (no TLS
 termination on the VPS), OPNsense WireGuard instance + peer +
 interface assignment + firewall pass rules into the DMZ VLAN, plus
-the Hetzner Cloud Console steps for setting the PTR records and
-the DNS records (A + AAAA, grey cloud, NOT proxied) at the
+the Hetzner Cloud Console steps for setting the PTR record and
+the DNS records (A only, no AAAA, grey cloud, NOT proxied) at the
 registrar.
 
 Skip ahead to Phase 12 once the VPS is provisioned, the WG tunnel
@@ -1710,11 +1710,11 @@ Tick all of these before declaring the rebuild done:
       not contain `default`). OPNsense shows the WG peer connected
       and the pass rules for `10.10.10.1 → 192.168.50.3:{80,443,8080}`
       are in place (8080 = VPS bouncer to home CrowdSec LAPI). DNS
-      records (A + AAAA, for BOTH the vault hostname and the bare
-      apex) at the registrar point at the VPS's IPs with Cloudflare
-      proxy DISABLED (grey cloud). PTR records at
-      Hetzner Cloud Console are set to your public hostname for
-      both IPv4 and IPv6.
+      records (A only, no AAAA, for BOTH the vault hostname and the bare
+      apex) at the registrar point at the VPS's IPv4 with Cloudflare
+      proxy DISABLED (grey cloud). The PTR record at
+      Hetzner Cloud Console is set to your public hostname for
+      the IPv4 only.
 - [ ] **If running the VPS-side CrowdSec bouncer**:
       `sudo systemctl status crowdsec-firewall-bouncer --no-pager`
       on the VPS shows `active (running)` with no LAPI connection

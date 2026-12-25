@@ -78,7 +78,7 @@ External client (browser / Bitwarden client / scanner)
    |  443/tcp, 80/tcp
    v
 [Hetzner VPS - CX23, Falkenstein/fsn1]
-  Public IPv4 + IPv6 (PTR set to vault.example.com)
+  Public IPv4 (PTR set to vault.example.com)
   Debian 13 Trixie
   nginx stream { } - raw TCP passthrough with PROXY protocol, NO TLS termination
   crowdsec-firewall-bouncer-nftables - pulls bans from home LAPI, drops at the edge
@@ -112,13 +112,22 @@ DNS provider role.
 
 ### Key design decisions
 
-- **Cloudflare = DNS only (grey cloud, NOT proxied)**. The A and
-  AAAA records for the public hostname point at the VPS's IPs, with
+- **Cloudflare = DNS only (grey cloud, NOT proxied)**. The A record
+  for the public hostname points at the VPS's IPv4, with
   CF's orange-cloud proxying explicitly disabled. Enabling it would
   put Cloudflare back in the TLS-termination path with cleartext
   visibility into admin tokens, login hashes, and every byte of
   request bodies, the exact failure mode this whole architecture
   exists to avoid for a password manager.
+- **IPv4 only** (since 2026-12-25). No AAAA records, nginx doesn't
+  listen on IPv6, and the server has no IPv6 address at all (see
+  "No IPv6, Quad9 DNS" below), so a ban at the edge covers SSH too:
+  there's no second address to come back from. Every limit and ban
+  behind the VPS counts single addresses, and one IPv6 customer gets a
+  whole /64: a password guesser could switch address every few tries and
+  never get banned. Clients that prefer IPv6 fall back to IPv4 on their own. The
+  trade-off: a home line behind CGNAT shares its IPv4, so a neighbour's
+  bad behaviour can get it banned too.
 - **DNS-01 ACME, not HTTP-01**. The ACME challenge runs out-of-band
   via the Cloudflare API; port 80 isn't required for cert issuance.
   Port 80 is still exposed (see compose comments) for the
@@ -143,10 +152,12 @@ DNS provider role.
 
 ### One-time Hetzner Console steps
 
-1. **Set the PTR record** for both IPv4 and IPv6 to your public
+1. **Set the PTR record** for the IPv4 to your public
    hostname (e.g. `vault.example.com`). In the Cloud Console:
    open the server, go to the "Networking" tab, click the gear icon
-   next to each IP and set the rDNS to your hostname. Required for:
+   next to the IP and set the rDNS to your hostname. Leave the IPv6 on
+   Hetzner's default: the vault is IPv4 only, a PTR there would just
+   link that address to it. Required for:
    - Mailjet's reverse-DNS check on outbound SMTP from BunkerWeb
      (if SMTP egress goes through the VPS; in this stack it does
      not, but the PTR alignment is good hygiene either way)
@@ -164,14 +175,13 @@ DNS provider role.
 
 ### DNS records (in your registrar's NS, Cloudflare in this stack)
 
-Four records, all proxied OFF (grey cloud):
+Two records, both proxied OFF (grey cloud). No AAAA on purpose, see
+"IPv4 only" under Key design decisions:
 
 | Type | Name | Value | Proxy | TTL |
 |------|------|-------|-------|-----|
 | A | `vault.example.com` | `<vps_public_ipv4>` | DNS only | Auto |
-| AAAA | `vault.example.com` | `<vps_public_ipv6>` | DNS only | Auto |
 | A | `example.com` (apex, `@`) | `<vps_public_ipv4>` | DNS only | Auto |
-| AAAA | `example.com` (apex, `@`) | `<vps_public_ipv6>` | DNS only | Auto |
 
 The apex records exist only for HSTS preload: hstspreload.org requires
 the bare domain itself to serve HTTPS with the HSTS header, and drops
@@ -187,6 +197,32 @@ termination.
 ---
 
 ## Initial VPS setup (Debian 13)
+
+### No IPv6, Quad9 DNS
+
+New server: just untick the public IPv6 when creating it. Existing one:
+the server has to be powered off to remove the address (Console ->
+server -> Networking). **Don't touch the IPv4**, DNS and the WireGuard
+endpoint point at it.
+
+Do the OS side first. Hetzner's image puts the IPv6 address AND two IPv6
+DNS servers in `/etc/network/interfaces.d/50-cloud-init`; leave them in
+and every lookup waits for two dead servers.
+
+1. Delete the whole `iface eth0 inet6 static` block from that file.
+2. Stop cloud-init from writing it back:
+   `/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg` with
+   `network: {config: disabled}`.
+3. DNS: add this line to `/etc/dhcpcd.conf`. It replaces the servers that
+   come with the DHCP lease (Hetzner's) with Quad9, same service as the
+   Pi-hole upstream at home:
+
+   ```
+   static domain_name_servers=9.9.9.9 149.112.112.112
+   ```
+
+After the reboot `/etc/resolv.conf` lists only those two and
+`ip -6 addr show scope global` is empty.
 
 ### SSH hardening
 
@@ -659,7 +695,6 @@ For each new TCP service to expose through this VPS:
    ```nginx
    server {
        listen <port>;
-       listen [::]:<port>;
        proxy_pass <backend_lan_ip>:<port>;
        # Add `proxy_protocol on;` here ONLY if the upstream service
        # speaks PROXY protocol. The Vaultwarden BunkerWeb upstream
@@ -1289,7 +1324,7 @@ stays up.
 If you spin up a new VPS instance (e.g., to rotate the IP after
 suspecting a compromise, or to upgrade plans), re-run this whole
 runbook. The home OPNsense side stays put; only the VPS public
-key, IPs, and PTR records change. Update the AAAA + A records in
+key, IPs, and PTR record change. Update the A records in
 DNS, update the OPNsense WG peer's "Public key" + "Endpoint
 address" fields, and the tunnel re-establishes.
 

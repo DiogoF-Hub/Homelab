@@ -28,8 +28,8 @@ The public-facing edge today, sitting between the internet and the home connecti
 * **OS**: Debian 13 Trixie
 * **Workload**: nginx as a raw TCP **stream proxy** with PROXY protocol; **no TLS termination** (the Let's Encrypt private key never leaves the home BunkerWeb container)
 * **Tunnel back home**: WireGuard, point-to-point `/30` to OPNsense (`10.10.10.0/30`)
-* **DNS**: `A` + `AAAA` records at the registrar (Cloudflare) point at the VPS's IPv4 + IPv6 with the Cloudflare proxy explicitly **OFF (grey cloud)**. Putting CF back in the proxy path would re-introduce TLS termination at a third party, the exact failure mode this whole topology exists to avoid for a password manager
-* **PTR records**: set in the Hetzner Cloud Console for both IPv4 and IPv6 to the public hostname (good hygiene; required for some downstream consumers like SMTP RDNS checks if SMTP egress ever moves through the VPS, currently it doesn't, but the alignment is cheap)
+* **DNS**: `A` records at the registrar (Cloudflare) point at the VPS's IPv4 (no `AAAA`: the vault is IPv4 only since 2026-12-25, see [`../../vps/README.md`](../../vps/README.md) § Key design decisions) with the Cloudflare proxy explicitly **OFF (grey cloud)**. Putting CF back in the proxy path would re-introduce TLS termination at a third party, the exact failure mode this whole topology exists to avoid for a password manager
+* **PTR record**: set in the Hetzner Cloud Console for the IPv4 to the public hostname, the IPv6 stays on Hetzner's default (good hygiene; required for some downstream consumers like SMTP RDNS checks if SMTP egress ever moves through the VPS, currently it doesn't, but the alignment is cheap)
 
 CX23 is the smallest current Hetzner tier that comfortably handles the workload; the actual CPU/memory load on a TCP passthrough proxy serving 5-6 users is essentially zero; the spec's there for headroom and for the inclusive 20 TB traffic allowance, not because the workload demands it.
 
@@ -183,7 +183,7 @@ The BunkerWeb admin Web UI listens on `192.168.50.3:7000`, the [CrowdSec Web UI]
 
 ## 🌐 Cloudflare
 
-> **Status today**: Cloudflare is used as **DNS only (grey cloud, NOT proxied)**. The A and AAAA records for the public hostname point directly at the edge VPS's IPs (see [`../vps/README.md`](../../vps/README.md)); Cloudflare's edge does not see HTTPS traffic. The Cloudflare API token is also used by BunkerWeb for **DNS-01 ACME challenges** (LE cert issuance / renewal via the Cloudflare DNS API). Everything else CF-side is configured to be a no-op since the orange-cloud is off.
+> **Status today**: Cloudflare is used as **DNS only (grey cloud, NOT proxied)**. The A record for the public hostname points directly at the edge VPS's IPv4 (see [`../vps/README.md`](../../vps/README.md)); Cloudflare's edge does not see HTTPS traffic. The Cloudflare API token is also used by BunkerWeb for **DNS-01 ACME challenges** (LE cert issuance / renewal via the Cloudflare DNS API). Everything else CF-side is configured to be a no-op since the orange-cloud is off.
 >
 > Two sub-lists below: the first is what's actually active today; the second is reference-only configuration that was in use when the deployment ran the `cf-tunnel` flavor (Cloudflare as the active edge). Kept in the doc so anyone replicating that flavor has the full edge-side checklist.
 
