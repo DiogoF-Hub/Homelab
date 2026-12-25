@@ -7,8 +7,11 @@
 #     # writable dirs it owns (output log + offset state)
 #     sudo mkdir -p /var/log/modsec-events /var/lib/modsec-tail
 #     sudo chown modsectail:modsectail /var/log/modsec-events /var/lib/modsec-tail
-#     sudo chmod 0755 /var/log/modsec-events
+#     # 0750: the events hold complete requests. The Wazuh agent reads as root.
+#     sudo chmod 0750 /var/log/modsec-events
 #     sudo chmod 0750 /var/lib/modsec-tail
+#     # /srv/bw-logs is closed to other users, this lets the sidecar in
+#     sudo setfacl -m u:modsectail:rx /srv/bw-logs
 #
 #     sudo install -m 0755 modsec-tail.py      /usr/local/sbin/modsec-tail.py
 #     sudo install -m 0644 modsec-tail.service /etc/systemd/system/
@@ -24,12 +27,12 @@
 # Unlike the Pi-hole FTL sidecar (which needs root to read Pi-hole's
 # locked-down SQLite DB on a less-sensitive box), this runs on the
 # crown-jewels VM, so it gets least privilege. It only needs to:
-#   - READ /srv/bw-logs/modsec_audit.log  (mode 0644, world-readable as
-#     written by the rootless-podman bunkerweb container, so the
-#     dedicated user reads it with NO group/ACL wiring needed)
+#   - READ /srv/bw-logs/modsec_audit.log  (the file is 0644 as written by
+#     the rootless-podman bunkerweb container, the folder is closed except
+#     for an ACL entry for this user, see the setfacl line above)
 #   - READ /srv/bw-logs/error.log  (for BunkerWeb's "[ACCESS] denied"
-#     lines: denied_by + bw_deny events). Check it's world-readable too:
-#         ls -l /srv/bw-logs/error.log
+#     lines: denied_by + bw_deny events). Check both:
+#         sudo -u modsectail head -c 1 /srv/bw-logs/error.log
 #     If it isn't, the modsec events still flow without those fields, and
 #     the journal says so once ("error.log unreadable").
 #   - READ /etc/modsec-tail/known-attacks.json  (the named-attacks table,

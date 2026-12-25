@@ -282,7 +282,7 @@ From a fresh SSH session as `vwadmin`:
 ```bash
 sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y sudo curl ca-certificates unattended-upgrades \
-    apt-listchanges fail2ban rsyslog python3-yaml jq
+    apt-listchanges fail2ban rsyslog python3-yaml jq acl
 sudo dpkg-reconfigure -plow unattended-upgrades
 ```
 
@@ -919,7 +919,20 @@ Still as `sudo`:
 # Application data + logs
 sudo mkdir -p /srv/vw-data /srv/vw-logs /srv/bw-logs
 sudo chown -R poduser:poduser /srv/vw-data /srv/vw-logs /srv/bw-logs
-sudo chmod 750 /srv/vw-data /srv/vw-logs /srv/bw-logs
+sudo chmod 750 /srv/vw-data /srv/vw-logs
+
+# BunkerWeb's logs hold complete requests, so closed to everyone except
+# these two, with an ACL (why: docs/hardening.md, "Folder permissions"):
+#   165636      nginx (uid 101) inside the rootless bunkerweb container:
+#               poduser's first number in /etc/subuid + 101 - 1. Second
+#               safety net, DAC_OVERRIDE in the compose already lets it in;
+#               with neither, BunkerWeb can't open error.log or start.
+#   modsectail  the WAF sidecar for Wazuh. Without it the WAF alerts stop,
+#               silently. The user comes with the sidecar (wazuh/README.md),
+#               run that line again after creating it.
+sudo setfacl -m u:165636:rwx,g::rx,o::- /srv/bw-logs
+sudo setfacl -m u:modsectail:rx /srv/bw-logs
+# No chmod on this folder afterwards, it would also cut the ACL rights.
 
 # Backups + maintenance script logs
 sudo mkdir -p /srv/backups

@@ -57,6 +57,39 @@ Either way, Vaultwarden logs the actual visitor IP, which is what the CrowdSec p
 
 ---
 
+## 📁 Folder permissions (and the one ACL)
+
+Since 2026-12-25 no folder with vault data or complete requests is open to every user on the VM. Before that, `fetcher` (the SFTP account TrueNAS logs in with) could read all the WAF and Vaultwarden logs, so a stolen TrueNAS key would have been enough to download them.
+
+| Folder | Mode | Who gets in |
+|---|---|---|
+| `/srv/vw-data`, `/srv/vw-logs` | `750 poduser:poduser` | `poduser` (the containers), root |
+| `/srv/backups` | `750 root:fetcher` | root, `fetcher` (read) |
+| `/var/log/modsec-events` | `750 modsectail:modsectail` | `modsectail`, root (the Wazuh agent) |
+| `/srv/bw-logs` | **ACL** | `poduser`, BunkerWeb, `modsectail` (read), root |
+
+**Why `/srv/bw-logs` needs an ACL.** Normal permissions have room for one owner and one group. This folder has three users besides root, with different rights:
+
+| Who | Needs | Why |
+|---|---|---|
+| `poduser` | read, write | the owner; CrowdSec's container reads the logs as this user |
+| `165636` | read, write | `nginx` inside the rootless BunkerWeb container, it writes the logs |
+| `modsectail` | read | the WAF sidecar that sends flagged requests to Wazuh |
+
+Until then the last two only got in because the folder was open to everyone. An ACL is a guest list on top of the normal permissions:
+
+```bash
+sudo setfacl -m u:165636:rwx,u:modsectail:rx,g::rx,o::- /srv/bw-logs
+getfacl /srv/bw-logs      # shows the list; ls -ld shows a + at the end
+```
+
+What breaks without it: without `modsectail` the WAF alerts stop, without any error on Discord. Without `165636`, BunkerWeb can't open its `error.log` and doesn't start (seen in a Docker test). On the VM there's a second safety net for that one: `DAC_OVERRIDE` from the compose file is active in the container (`CapEff: 4c3`), so BunkerWeb gets in even if its number changes.
+
+* **The number** is `poduser`'s first one in `/etc/subuid` + 101 (nginx in the image) - 1, so 165536 + 101 - 1. Check it after a rebuild: `stat -c %u /srv/bw-logs/error.log`.
+* **No `chmod` on this folder afterwards.** With an ACL, the group part of the mode is the limit for every guest, so a `chmod 750` takes away BunkerWeb's right to write. Run the `setfacl` line again if it happens.
+* **Copying it:** plain `rsync -a` and `cp -r` drop ACLs, use `rsync -aA` or set it again.
+* Only the folder has an ACL. The files in it are `0644`, but nobody gets to them without getting into the folder first.
+
 ## 🛡️ Host hardening (Lynis, work in progress)
 
 Periodically auditing the VM with [Lynis](https://cisofy.com/lynis/) and tracking the hardening index over time. Lynis catches OS-layer drift the container-level hardening doesn't touch: kernel sysctls, PAM, SSH config, package integrity, filesystem perms, etc. Run with `sudo lynis audit system` (`apt install lynis` from Debian's repo).
