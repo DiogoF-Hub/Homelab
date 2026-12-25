@@ -115,12 +115,17 @@ else
         # current image ID against the BUNKERWEB image on every run.
         # Python's yaml parser walks the tree properly, no false matches
         # regardless of key order or nesting depth.
+        #
+        # Runs as poduser with -I, name passed as an argument: we're root in
+        # a folder poduser can write to. Python looks for imports in the
+        # current folder first, so a yaml.py planted there ran as root, and
+        # so did code in a service name pasted into the script text.
         IMAGE=$(sudo -u "$USER_POD" podman-compose config 2>/dev/null \
-            | python3 -c "
+            | sudo -u "$USER_POD" python3 -I -c '
 import sys, yaml
 config = yaml.safe_load(sys.stdin)
-print(config.get('services', {}).get('$service', {}).get('image', ''))
-")
+print(config.get("services", {}).get(sys.argv[1], {}).get("image", ""))
+' "$service")
 
         if [[ -z "$IMAGE" ]]; then
             warn "[$service] could not resolve image name, skipping"
