@@ -74,7 +74,7 @@ Replaces the hub's `crowdsecurity/modsecurity` parser since 2026-12-24 (`DISABLE
 
 The hub's `bunkerity/bunkerweb-logs` parser has the same fake-IP problem on `error.log`, through the `Referer` header, so since the same day it only gets `access.log` (first document in `acquis.d/bunkerweb.yaml`).
 
-Ours only reads the start of the line, before any text the attacker controls. It needs the engine `On`: in `DetectionOnly` the verdict line has no client IP at the start, so nothing gets banned.
+Ours only reads the start of the line, before any text the attacker controls. That doesn't help against a whole fake line, which a line break (`%0A`) in the address could write through BunkerWeb's rate limiter; `server-http/uri-control-chars.conf` drops those requests first (see [bunkerweb.md](bunkerweb.md)). It needs the engine `On`: in `DetectionOnly` the verdict line has no client IP at the start, so nothing gets banned.
 
 ### **Scenarios**, `crowdsec/scenarios/vaultwarden-bf.yaml`
 

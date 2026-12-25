@@ -117,7 +117,8 @@ vaultwarden/
 │       │   ├── headers-passthrough-apply.conf     # Owns ALL outbound security headers (HSTS, CSP, COOP, ...)
 │       │   ├── security-txt-lang.conf             # Per-path overrides for /robots.txt, /security.txt
 │       │   ├── ipcheck.conf                       # /__ipcheck debug endpoint (caller's real IP as JSON)
-│       │   └── admin-block.conf                   # /admin answers 404 on the public vhost (panel is on :7002)
+│       │   ├── admin-block.conf                   # /admin answers 404 on the public vhost (panel is on :7002)
+│       │   └── uri-control-chars.conf             # Drops addresses with a line break / control character (fake log lines)
 │       ├── modsec/
 │       │   └── exclusions-after-crs.conf          # Phase-3 (response-side) exclusions
 │       └── modsec-crs/
