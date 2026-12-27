@@ -1873,3 +1873,132 @@ trip anyway) or, rarely, a security fix in how the tools read files.
   have to accept the encrypted file. The passphrase must be written
   down somewhere separate (not in Vaultwarden itself).
 - macOS builds too, or Windows and Linux only.
+
+---
+
+## 16. Look inside the Vault VM's HTTPS traffic at Squid (TLS inspection)
+
+Big one, discussed on 2026-12-25 and 2026-12-27. Needs a test VM and some
+reading first, nothing is built.
+
+### What
+
+Let dmz-gw's Squid open the HTTPS connections the Vault VM makes, so the
+rules can use the **path, the method and the size**, not only the domain
+name. Exactly what the VM needs is allowed, everything else is blocked,
+and Discord says what was blocked. Example for `github.com`:
+
+| Request | Today | With inspection |
+|---|---|---|
+| `GET /FiloSottile/age/releases/download/...` | allowed | allowed |
+| `GET /someone-else/tool/...` | allowed | **blocked** |
+| `POST` / `PUT` anywhere (an upload) | allowed | **blocked** |
+
+### Why
+
+The allowlist is short now, but a few names have to stay on it where
+anyone can have an account: `github.com`, `api.github.com`,
+`raw.githubusercontent.com`, `ghcr.io`, Docker Hub. Squid only sees
+"a connection to github.com". Someone who gets onto the Vault VM could
+upload the vault data to their own GitHub repo, and it would look like a
+normal connection to an allowed name.
+
+Known good allowed + the rest blocked, not "look for bad things": a
+filter that searches uploads for secrets is useless as soon as the data
+is encrypted before it's sent.
+
+### How it works
+
+The VM already asks Squid by name (`CONNECT github.com:443`), so nothing
+has to be made transparent. Instead of passing the connection through,
+Squid answers it with a certificate for `github.com` made on the spot by
+**our own CA**, reads the request, and opens its own connection to the
+real site.
+
+- Debian's `squid` is the GnuTLS build; opening TLS (`ssl_bump`) needs
+  the `squid-openssl` package. It replaces `squid`, the two can't be
+  installed together.
+- Everything on the Vault VM that goes out has to trust our CA: the host
+  (`update-ca-certificates`) **and each container on its own**, they
+  bring their own CA lists (Python and Go apps take it from variables
+  like `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`, to test per container).
+- A program that only accepts one exact certificate (pinning) breaks.
+  That name gets an exception (`splice`: passed through unopened, domain
+  rule only, like today).
+- Squid then checks `http_access` for every request inside the
+  connection. The two current `allow` lines let everything through for
+  an allowed domain, so they have to be replaced by path + method rules.
+
+### How (steps)
+
+1. **Test VM first** with mitmproxy: it shows every request and answer
+   in the browser, and the rules are a small Python script. Good for
+   learning how it works, not meant as the final gate.
+2. **Move the technique to dmz-gw**, still allowing everything on the
+   current domain list, and log method + host + path + size. This has to
+   run on the real Vault VM, a test VM asks for other things.
+   - At least a month, so the weekly GeoIP database and the monthly
+     things are in it.
+   - Do the rare things on purpose meanwhile: a forced certificate
+     renewal, `setup-age.sh`, `setup-minisign.sh`, the admin diagnostics
+     page, a CrowdSec hub update, a pull of every image.
+3. **Write the rules** from that log. Versions, digests and dates in a
+   path need a pattern. A GitHub download jumps to
+   `release-assets.githubusercontent.com`, which needs its own rule.
+4. **"Would have been blocked" phase:** still allow everything, but ping
+   for each request no rule matches (same way ModSecurity ran in
+   DetectionOnly before it was allowed to block).
+5. **Block**, with a ping to #squid that has the method, host and path.
+
+### And the IDS (nids-home)?
+
+It stays on and looks at everything nobody else can read. Who looks
+inside what:
+
+| Traffic | Who reads it |
+|---|---|
+| Incoming (visitor to the vault) | BunkerWeb / ModSecurity, TLS ends there |
+| Outgoing HTTP/HTTPS | Squid, with this idea |
+| Everything else: DNS, NTP, mail, the Wazuh agent, attempts to reach other machines | nids-home |
+
+Suricata sees the first two as well, but encrypted. The connection to
+Squid (`192.168.55.2`, TCP 3128) could be skipped on the sensor, two ways:
+
+- a Suricata `pass` rule: no alerts for it, but the connection itself
+  stays in `eve.json` (who, when, how many bytes). **Better**, the Pi
+  stays an independent witness if dmz-gw's own logs can't be trusted;
+- the `bpf-filter` in `suricata.yaml`: the packets are gone completely.
+  The mirrored frames carry VLAN tags, so a plain `host ...` filter may
+  silently not match. Check the event counts before and after.
+
+Only that one port, never the whole address: dmz-gw's Pi-hole has the
+same IP, and its DNS is what the sensor can read best. Do it after
+Squid really inspects, not before.
+
+### Optional refinements
+
+- Virus scan of downloads through ICAP + ClamAV.
+- A decrypted copy for an IDS: Squid can't export one, PolarProxy or
+  SSLproxy can. Means a second machine that sees everything in clear.
+
+### What this does NOT fix
+
+- **Allowed requests that carry data.** A long path or header on an
+  allowed address, or something the CrowdSec API accepts, still gets
+  out. It makes it slow and visible, not impossible.
+- **DNS and mail.** Both go around Squid (Pi-hole's allowlist and the
+  Mailjet-only firewall rule cover those).
+- **A hacked dmz-gw.** It would now see everything in clear.
+
+### Decide before implementing
+
+- **Where the CA key lives.** On dmz-gw, readable by Squid only. Whoever
+  has it can fake any website for the Vault VM, so: a CA of its own just
+  for this, limited to the allowed domains (name constraints), trusted
+  only by the Vault VM.
+- **`api.cloudflare.com`**: opening it means the DNS token passes Squid
+  in clear. Leave it unopened (domain rule only), or accept it.
+- **What gets logged.** Path without the part after `?`, no headers, no
+  bodies: tokens live there, and the log goes to Wazuh.
+- What happens when Squid's certificate part breaks: today a broken
+  Squid means no updates, that stays the same.
