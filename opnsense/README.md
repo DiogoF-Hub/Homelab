@@ -94,7 +94,7 @@ Clients point at the firewall in their own config or through DHCP, e.g. the Prox
 
 ## SSH (post-quantum, since 2026-12-10)
 
-Same standard as every Linux host (root README, *SSH on every host*), set in the GUI because OPNsense rebuilds `/usr/local/etc/ssh/sshd_config` from its own settings. It runs OpenSSH 10.6, newer than the hosts, so it also offers a post-quantum host key.
+Same standard as every Linux host (root README, *SSH on every host*), set in the GUI because OPNsense rebuilds `/usr/local/etc/ssh/sshd_config` from its own settings. Its OpenSSH is newer than the hosts', so it also offers a post-quantum host key.
 
 ### Settings (System > Settings > Administration > Secure Shell)
 
@@ -107,7 +107,7 @@ Same standard as every Linux host (root README, *SSH on every host*), set in the
 | Key exchange algorithms | `mlkem768x25519-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com` | post-quantum only. Not `mlkem768nistp256-sha256`: its classical half is P-256, which the advisory flags |
 | Host key algorithms | `ssh-mldsa44-ed25519`, `ecdsa-sha2-nistp384` | ML-DSA-44 (hybrid with Ed25519) is a post-quantum signature, offered to clients that know it; Termius doesn't yet (with only that one, its handshake fails with "Unable to exchange encryption keys") and takes P-384 like on every host |
 | Public key signature algorithms | `ecdsa-sha2-nistp521` | root's Termius key is ECDSA P-521; an Ed25519 key is refused |
-| Ciphers, MACs, Rekey Limit | System defaults | OpenSSH 10.6's defaults are fine |
+| Ciphers, MACs, Rekey Limit | System defaults | the defaults of its recent OpenSSH are fine |
 
 Root's key lives in **System > Access > Users > root > Authorized keys** (OPNsense writes `authorized_keys` from there, so a hand edit of the file is undone).
 

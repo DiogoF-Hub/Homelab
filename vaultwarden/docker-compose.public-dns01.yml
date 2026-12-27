@@ -360,10 +360,10 @@ services:
       # the matching exclusion, then re-flip.
       MODSECURITY_SEC_RULE_ENGINE: "On"
       MODSECURITY_SEC_AUDIT_ENGINE: "RelevantOnly"
-      # NOTE: audit log format (JSON vs Native) is NOT exposed as a BW env
-      # var; the equivalent libmodsecurity directive `SecAuditLogFormat`
-      # is set via a custom config at
-      # bunkerweb/custom-configs/modsec/audit-log-format.conf instead.
+      # NOTE: the audit log format (JSON) is set via a custom config,
+      # bunkerweb/custom-configs/modsec/audit-log-format.conf. Newer BW
+      # versions have MODSECURITY_SEC_AUDIT_LOG_FORMAT for it (seen in
+      # 1.6.20), not used here.
 
       # CrowdSec bouncer
       USE_CROWDSEC: "yes"

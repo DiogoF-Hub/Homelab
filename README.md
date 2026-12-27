@@ -66,16 +66,25 @@ Homelab/
 │
 ├── dmz-gw/                                   # targets the DMZ gateway VM (dmzgw-home): the Vault VM's only DNS (Pi-hole allowlist + DoH) and HTTP/HTTPS egress (Squid), in its own VLAN (since 2026-11-28)
 │   ├── README.md
-│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the Vault VM (Default group; gravity/ABP-syntax mirror of the Squid allowlist; consumed via Pi-hole's "Add allowlist" URL feature, by its raw GitHub URL)
+│   ├── vault_domains_allow_dns.txt           # Pi-hole allowlist for the Vault VM (Default group; the Squid allowlist in Pi-hole's syntax; consumed via Pi-hole's "Add allowlist" URL feature, by its raw GitHub URL)
+│   ├── docker-compose.yml, containers.conf   # Pi-hole + dnsproxy (rootless Podman as poduser), container log settings
+│   ├── main.sh                               # nightly update: images, gravity, apt, reboot only if needed
+│   ├── start-containers.sh, dmzgw-shutdown.service # start at boot, clean stop on every shutdown/reboot
+│   ├── root_crontab.txt, poduser_crontab.txt
+│   ├── agent-localfile.xml, host-maint.localfile.xml # what its Wazuh agent reads
+│   ├── logrotate-maint-status, logrotate-vault-dns
 │   ├── host-hardening/                       # dmz-gw hardening as deployed: sshd, fail2ban, sudo, modules, sysctl
-│   └── squid/                                # Squid block + allowlist, as deployed on dmz-gw
-│       ├── squid.conf
-│       └── vault_domains_allow_proxy.txt
+│   └── squid/                                # as deployed on dmz-gw
+│       ├── squid.conf                        # the rules, go at the top of the stock file
+│       ├── vault_domains_allow_proxy.txt     # the allowlist
+│       └── dmzgw-hardening.conf, systemd-hardening.conf, apparmor-local-usr.sbin.squid
 │
 ├── vps/                                      # targets the public-facing edge VPS (Hetzner CX23 Falkenstein, TCP passthrough back home via WireGuard with PROXY protocol for real-IP preservation, no TLS termination on the VPS)
 │   ├── README.md                             # VPS provisioning + ops doc (Hetzner setup, PTR, DNS, UFW, WireGuard, nginx stream + PROXY, OPNsense WG, CrowdSec firewall bouncer)
 │   ├── crowdsec/                             # CrowdSec firewall bouncer config (nftables, pulls bans from home LAPI over the WG tunnel, drops banned IPs at the VPS edge, WireGuard exempt)
 │   ├── nginx/                                # nginx stream config (raw TCP passthrough with PROXY protocol)
+│   ├── dnscrypt-proxy/                       # the VPS's own DNS: Quad9 over DoH
+│   ├── sshd_config-vps, jail-vps.local, sudoers-hardening, ... # hardening files as deployed, directly in the folder
 │   ├── scripts/                              # nightly maintenance: main.sh (apt, reboot only if needed) + root_crontab.txt
 │   └── wireguard/                            # WG tunnel config template
 │
@@ -98,7 +107,7 @@ Homelab/
 │   ├── vps-nginx-snippet.conf                # VPS-side nginx stream block (PROXY protocol on)
 │   ├── FabricProxy-Lite.toml.example         # backend mod config; deploy to data/config/FabricProxy-Lite.toml
 │   ├── backup.sh                             # RCON-warned tar of data/
-│   ├── crontab.txt                           # reference root crontab entry for backup.sh
+│   ├── crontab.txt                           # reference crontab entry (user main) for backup.sh
 │   ├── velocity/                             # VPS-facing Velocity (PROXY-protocol input, modern forwarding out)
 │   │   ├── velocity.toml
 │   │   └── forwarding.secret.example
@@ -138,6 +147,7 @@ Homelab/
 │   ├── pve-health.service / .timer           # its systemd unit + 5-min timer
 │   ├── logrotate-pve-health                  # /etc/logrotate.d/pve-health
 │   ├── sshd_config-pve                       # Proxmox's sshd_config: 2222, root by key only, fetcher SFTP block
+│   ├── jail-pve.local                        # /etc/fail2ban/jail.local
 │   ├── root_crontab.txt
 │   └── pve-overview                          # one-shot host + VM resource snapshot (run as root on the host)
 │
@@ -342,7 +352,7 @@ The webhook URLs and the @ live only on the manager, in `/var/ossec/integrations
 | General | #fail2ban | fail2ban banned an IP for SSH brute force, on any host (the VPS and Proxmox included); the message names the host. |
 | General | #config-files | a nightly upgrade on any VM kept a locally edited config file and saved the package's new default as `.dpkg-dist`, so you can compare them. |
 | Vaultwarden | #maintenance | the Vault VM's nightly report: backup, container images (old → new version), APT upgrades, reboot, and a newer `wazuh-agent` when one is out. |
-| Vaultwarden | #modsecurity-blocks | BunkerWeb's WAF saw a real attack (CRS anomaly score ≥ 30): which site, what was tried, where it matched, and a link to the alert. No @, since it was already blocked and the IP banned. **With an @**: a server **response** looked like a leak (SQL error, stack trace, ...) and was blocked, which is either a real leak or Vaultwarden broken for someone. |
+| Vaultwarden | #modsecurity-blocks | BunkerWeb's WAF saw something that needs a look, always with an @: an official Bitwarden client was blocked (most likely a false positive), a server **response** looked like a leak (SQL error, stack trace, ...) and was blocked, or an attack that isn't in the list of known ones yet. Known attacks post nothing: they were blocked, and they're in Wazuh. |
 | Vaultwarden | #dns-block | the Vault VM asked Pi-hole for a domain that isn't on its allowlist. |
 | Vaultwarden | #squid-block | Squid refused an outbound request from the Vault VM (domain not allowlisted). |
 | Vaultwarden | #firewall | OPNsense blocked a new connection from or to the Vault VM. |

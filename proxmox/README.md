@@ -121,7 +121,7 @@ systemd-run --unit=netchange bash -c 'ifreload -a; sleep 120; ping -c 3 -W 2 9.9
 
 Check the result within the two minutes; the unit restores the backup when the check fails. The check pings an internet address, **not the gateway**: VLAN 20's block rule for private ranges also drops pings to 192.168.20.1, so a gateway ping fails on a working network (that made the first try roll back for nothing).
 
-**GUI certificate**: signed by the homelab root CA, made on TrueNAS with `generate_cert2.sh pve-home --ip 192.168.20.10 --ip <pve tailscale ip>` ([`../https-generator/`](../https-generator/)), uploaded in **pve-home > System > Certificates**. The host keeps its own Tailscale, so it's reachable by name from the admin devices too.
+**GUI certificate**: signed by the homelab root CA, made on TrueNAS with `generate_cert.sh pve-home --ip 192.168.20.10 --ip <pve tailscale ip>` ([`../https-generator/`](../https-generator/)), uploaded in **pve-home > System > Certificates**. The host keeps its own Tailscale, so it's reachable by name from the admin devices too.
 
 ---
 

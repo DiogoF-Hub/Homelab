@@ -285,7 +285,7 @@ public-VPS posture: SSH on a non-default port, key-based authentication
 only (ECDSA P-521 login keys since 2026-12-10, see the root README's *SSH on every host*), root login disabled,
 only the operational user permitted, short failure window. Everything lives in `/etc/ssh/sshd_config` itself: the
 `Include /etc/ssh/sshd_config.d/*.conf` line stays commented and
-`sshd_config.d/` is empty, one file to read. The file exactly as deployed: [`sshd_config-vps`](sshd_config-vps). `auto-update.sh` keeps the
+`sshd_config.d/` is empty, one file to read. The file exactly as deployed: [`sshd_config-vps`](sshd_config-vps). `main.sh` keeps the
 local file on openssh-server upgrades (`UCF_FORCE_CONFFOLD`).
 
 The exact port number doesn't matter much (it's not a security control,
@@ -376,7 +376,7 @@ echo "install sctp /bin/false" | sudo tee /etc/modprobe.d/disable-sctp.conf
 
 It only works because Debian builds these as modules (`grep CONFIG_IP_SCTP= /boot/config-$(uname -r)` shows `=m`; a built-in `=y` would ignore the file), and it doesn't unload a module that's already loaded (`lsmod | grep -w <module>`, then `rmmod` or reboot). After every change in `/etc/modprobe.d/`, run `sudo update-initramfs -u`: the initramfs carries its own copy of the directory, and early-boot modules ignore blocks it doesn't have (`lsinitramfs /boot/initrd.img-$(uname -r) | grep modprobe.d/` to check). Effective set: `sudo modprobe -c | grep -E "^install \S+ /bin/false"`. `mdadm.conf` in the same dir comes with the mdadm package; leave it alone.
 
-The VPS nginx itself isn't reachable by those nginx bugs: it's a pure `stream` passthrough (no `http` server, no TLS, no `resolver`, no `ssl_preread`), and the fixes ride in through the nightly `auto-update.sh` as Debian ships them.
+The VPS nginx itself isn't reachable by those nginx bugs: it's a pure `stream` passthrough (no `http` server, no TLS, no `resolver`, no `ssl_preread`), and the fixes ride in through the nightly `main.sh` as Debian ships them.
 
 ### Audit tools and libpam-tmpdir
 
@@ -1229,12 +1229,12 @@ unrelated reason.
 
 ```bash
 # A shell must be REFUSED (SFTP-only account):
-ssh -i /root/.ssh/fetcher_automation_vps -p <ssh_port> fetcher@<vps_ip>
+ssh -i /root/.ssh/fetcher_vps_ecdsa521 -p <ssh_port> fetcher@<vps_ip>
 #   expect: "This service allows sftp connections only." and the connection closes
 
 # A file copy must work (plain scp = SFTP protocol; never add -O):
 mkdir -p /tmp/test-pull
-scp -i /root/.ssh/fetcher_automation_vps -P <ssh_port> \
+scp -i /root/.ssh/fetcher_vps_ecdsa521 -P <ssh_port> \
     "fetcher@<vps_ip>:/srv/logs/system/system-autoupdate-$(date +%F).log" /tmp/test-pull/
 #   expect: the file lands in /tmp/test-pull/
 ```
@@ -1326,10 +1326,10 @@ during a home outage is consistent across both layers.
 
 ### If you ban your own IP
 
-The VPS bouncer drops banned IPs on ALL destination ports (`set-only:
-false` + `nftables_hooks: [input, forward]`), so a self-inflicted ban
-locks you out of SSH at the VPS public IP too, not just HTTPS to
-Vaultwarden. The rescue path works regardless:
+The VPS drops banned IPs on every port except WireGuard's (our own chains
+in `crowdsec-nftables.nft`, the bouncer only fills the sets), so a
+self-inflicted ban locks you out of SSH at the VPS public IP too, not just
+HTTPS to Vaultwarden. The rescue path works regardless:
 
 1. SSH into the home Vault VM (`192.168.50.3`) from any LAN client.
    The home VM is on a private LAN; it doesn't go through the VPS,
@@ -1435,6 +1435,6 @@ config-management push.
   fetcher" above for deploy procedure + the `fetcher` user setup
 - [`../dmz-gw/squid/`](../dmz-gw/squid/): for comparison, the outbound-side
   proxy in the same stack (Squid for Vault VM egress, running on
-  the LAN Pi-hole VM)
+  dmz-gw)
 - [`../wazuh/`](../wazuh/): same convention for the
   Wazuh manager VM

@@ -15,19 +15,19 @@ WHICH alerts reach this script (one <integration> block per source,
 scoped by <group>/<level>/<rule_id>); this script decides the channel,
 the final data-field filter, and the embed.
 
-WIRED SOURCES (the three pipelines configured today):
+WIRED SOURCES (the main ones; main() has them all):
   - modsec : flattened ModSecurity events from the Vault VM sidecar
              (sidecar/vault/modsec-tail.py), tiered by manager-modsec-rules.xml.
-             Posts band=high (rule 100303, level 11), the multi-vector
-             attacks, without an @ (already blocked and banned), and a
-             flagged RESPONSE (rule 100304, level 12) with an @, and a
-             blocked REAL Bitwarden client (rule 100305, level 12, a likely
-             false positive) with an @, muted per src+request for an hour;
-             never the scanner noise below band=high.
+             Posts only what needs a look, always with an @: a blocked
+             REAL Bitwarden client (rule 100305, a likely false positive,
+             muted per src+request for an hour), a flagged RESPONSE (rule
+             100304), and any event known-attacks.json can't name
+             (100301-100303, whatever the score, muted per rule set for
+             6 h). A named attack posts nothing.
   - dns    : Pi-hole FTL events from the Vault VM (manager-rules.xml).
              Pings on blocked=true EXCEPT status=blocked-external-null-reply
              (upstream NULL-reply noise), matching the dashboard filter.
-  - squid  : Squid access log on the LAN Pi-hole VM (Wazuh built-in squid
+  - squid  : Squid access log on dmz-gw (Wazuh built-in squid
              decoder). Pings on action=TCP_DENIED, an egress-allowlist
              denial from the locked-down Vault VM.
   - unifi  : the UniFi controller's activity log (CEF syslog, rules by

@@ -333,7 +333,7 @@ Both entries must be in **root's** crontab. `main.sh` runs `apt-get` and `reboot
    * The regex from `manual_domains_block.txt` into the **regex** blacklist
    * Allowlist from `cookielist_whitelist.txt`
 
-   Local DNS records are **not** part of this step, they come from compose and that UI page is read-only.
+   Local DNS records are **not** part of this step, they're set under *Settings > Local DNS Records*, see [Set in the web UI](#set-in-the-web-ui).
 
 ---
 
@@ -378,7 +378,7 @@ The kernel log shows `UFW BLOCK` lines from devices that answer UPnP discovery (
 * **wpad sinkholed** at the DNS layer, blocking hostile PAC-file delivery.
 * **`bogusPriv`**, so private-range reverse lookups are never forwarded upstream and the internal network layout stays internal.
 * **Filtering upstream**, known malicious domains dropped by Quad9 before Pi-hole's own blocklists even come into play; SafeSearch forced on Google, Bing and DuckDuckGo by CNAME records.
-* **Unattended patching** with a nightly full system upgrade and reboot.
+* **Unattended patching** with a nightly full system upgrade, and a reboot when one is needed.
 
 Honest caveats:
 

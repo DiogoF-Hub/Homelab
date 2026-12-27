@@ -1663,7 +1663,7 @@ Scope, deliberately split by where the release comes from:
 | Updated by | What | Cooldown? |
 |---|---|---|
 | `docker-update.sh` | Vaultwarden, BunkerWeb, CrowdSec, crowdsec-web-ui images (`:latest`) | **yes**, this is the main target |
-| `system-update.sh` | `wazuh-agent` from `packages.wazuh.com` (vendor-pushed, like the images) | **yes** |
+| by hand (`wazuh/UPGRADE.md`) | `wazuh-agent` from `packages.wazuh.com` | not needed, it's on hold everywhere |
 | `system-update.sh` | Debian stable packages | **no** |
 | `setup-age.sh` / `setup-minisign.sh` | age + minisign binaries | already pinned by version; signature check is #8 |
 
@@ -1713,11 +1713,9 @@ Why our own `first_seen` and not the registry's dates: an image's
 controls it. The time *we* first saw a digest can't be faked from
 outside.
 
-**`wazuh-agent`:** same idea on the apt side. Hold it (`apt-mark hold`,
-the conffile-hold machinery in `system-update.sh` already does holds
-cleanly) and release the hold once the candidate version has been
-visible for the cooldown. Same `first_seen` state file, keyed on
-package + version.
+**`wazuh-agent`:** nothing to do. It's on hold on every host and only
+upgraded by hand (`wazuh/UPGRADE.md`), the nightly report just says when a
+new version is out.
 
 **Report it.** The nightly #maintenance message gets a line per image /
 package that's waiting: `vaultwarden 1.x.y waiting, usable in 31h`.
@@ -1760,7 +1758,6 @@ or a manual `podman pull` + recreate takes it immediately.
 
 - `COOLDOWN_HOURS`: 48 or 72 (and whether crowdsec-web-ui gets more).
 - Keep `:latest` + digest cooldown, or move to pinned versions.
-- Whether `wazuh-agent` goes in the same change or a second step.
 - What the override looks like (flag file vs. just "pull by hand").
 
 ---

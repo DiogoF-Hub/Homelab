@@ -13,7 +13,7 @@ Defines the core variables for the setup. A template is provided at `.env.templa
 ```bash
 # --- Infra ---
 TZ=''
-SERVER_NAME=''                 # The hostname/SNI served (e.g. vault.example.com)
+SERVER_NAME=''                 # The vault's hostname and the bare domain, separated by a space (e.g. vault.example.com example.com)
 
 # --- ACME / Cloudflare ---
 EMAIL_LETS_ENCRYPT=''          # Used as the ACME contact email
@@ -26,6 +26,7 @@ UI_ADMIN_PASSWORD=''           # 8+ chars, lower+upper+digit+special; mapped to 
 
 # --- CrowdSec ---
 CROWDSEC_BOUNCER_KEY=''        # API key shared between CrowdSec LAPI and BunkerWeb's bouncer plugin (generate with `openssl rand -base64 48`)
+CROWDSEC_VPS_BOUNCER_KEY=''    # API key of the firewall bouncer on the VPS (same value in its config there)
 CROWDSEC_ENROLL_KEY=''         # Console-enrollment key for app.crowdsec.net (one-time)
 CROWDSEC_WEBUI_PASSWORD=''     # Password of the `crowdsec-web-ui` watcher machine (generate with `openssl rand -hex 32`; register once, see CrowdSec Web UI)
 
@@ -68,7 +69,9 @@ Three `docker-compose.*.yml` files are provided. They are **mutually exclusive**
 | **`docker-compose.public-http01.yml`** | Reference only (not running it) | Direct host ports 80/443 (TCP+UDP) | HTTP-01 | Direct exposure when home has a routable public IP. Simplest direct setup; origin IP is public. Port 80 MUST stay open for ACME validation. The PROXY-protocol env vars are present in this file too because the same VPS topology could in principle front this flavor; **remove them if you're running with TRUE direct exposure** (no upstream proxy), or BunkerWeb will reject every connection waiting for a PROXY header that never arrives. |
 | **`docker-compose.cf-tunnel.yml`** | Reference only (not running it) | Cloudflare Tunnel (no public host ports; admin UIs on 7000/7001/7002 are host-published, LAN-only) | DNS-01 via Cloudflare API token | Outbound-only firewall, hidden origin IP, edge filtering at Cloudflare. **Reason I don't use this here**: Cloudflare terminates TLS at its edge and sees plaintext request bodies (admin token POSTs, master-password hashes), unacceptable for a password manager once you understand the threat model. Genuinely fine for non-sensitive services. Preserved as a working compose flavor; switching to it would be `podman-compose down` of the current flavor + `up -d` of this one (Podman networks + volumes carry state across cleanly). |
 
-All three run the same four services: `bunkerweb` (proxy/WAF), `crowdsec` (LAPI + parsers), `vaultwarden`, and, in the `cf-tunnel` flavor only, `cloudflared` (tunnel client).
+All three run the same four services: `bunkerweb` (proxy/WAF), `crowdsec` (LAPI + parsers), `crowdsec-web-ui` and `vaultwarden`. The `cf-tunnel` flavor adds a fifth, `cloudflared` (tunnel client).
+
+On the VM the chosen file is saved as `docker-compose.yml`: the scripts and the shutdown unit call `podman-compose` without a file name.
 
 The two `public-*` flavors share most of their configuration; the only meaningful differences are the ACME settings and the optional port-80 binding. Both omit the `tunnel` network and the `cloudflared` service.
 
@@ -76,7 +79,7 @@ The two `public-*` flavors share most of their configuration; the only meaningfu
 
 The home ISP applies CGNAT, no routable public IPv4 reaches this network directly, so neither `public-*` flavor would work as-is from home. The current production deployment fronts the home BunkerWeb VM with a small Hetzner Cloud VPS (CX23, Falkenstein) running nginx as a raw TCP **stream proxy** with **PROXY protocol**: it receives external traffic on ports 80/443, prepends a PROXY header containing the real client IP+port, and forwards every byte over an encrypted WireGuard tunnel back to OPNsense, which routes the inner connection to BunkerWeb on the DMZ VLAN. **TLS terminates at home, not at the VPS**, the Let's Encrypt private key never leaves the home BunkerWeb container, so a compromise of the VPS yields encrypted streams only, no key material. PROXY protocol preservation means BunkerWeb sees the real visitor IP for every connection, so CrowdSec / rate-limiting / country blacklist all operate correctly.
 
-Full setup (Hetzner provisioning, PTR records, DNS records, UFW + WireGuard + nginx stream config with `proxy_protocol on;`, OPNsense firewall rules, BunkerWeb's matching PROXY-receiver env vars) is documented in [`../vps/README.md`](../../vps/README.md). The DNS records (`A` + `AAAA` for the public hostname) point at the VPS's IPs with Cloudflare proxying explicitly DISABLED (grey cloud); putting CF back in the proxy path would re-introduce the same TLS-termination problem the architecture exists to avoid.
+Full setup (Hetzner provisioning, PTR records, DNS records, UFW + WireGuard + nginx stream config with `proxy_protocol on;`, OPNsense firewall rules, BunkerWeb's matching PROXY-receiver env vars) is documented in [`../vps/README.md`](../../vps/README.md). The DNS records (`A` only, no `AAAA`, for the public hostname) point at the VPS's IPv4 with Cloudflare proxying explicitly DISABLED (grey cloud); putting CF back in the proxy path would re-introduce the same TLS-termination problem the architecture exists to avoid.
 
 The connection layering, in one diagram (helps if you want to picture what's actually happening per request):
 

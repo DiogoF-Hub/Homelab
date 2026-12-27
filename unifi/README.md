@@ -34,7 +34,7 @@ The APs sit in VLAN 20 too, so inform, STUN and discovery never cross the firewa
 
 ## UniFi OS Server
 
-Installed with Ubiquiti's Linux installer (UniFi OS Server 5.1.42):
+UniFi OS Server, installed with Ubiquiti's Linux installer:
 
 ```bash
 sudo apt-get install -y podman slirp4netns
@@ -174,7 +174,7 @@ UFW: deny in, allow out; 2222 and 11443 from anywhere, 8080, 3478/udp and 10001/
 
 ## Wazuh: agent and syslog
 
-Agent `unifi-home` (4.14.11, the manager's version), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
+Agent `unifi-home` (same version as the manager), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
 
 UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../wazuh/unifi/README.md`](../wazuh/unifi/README.md).
 

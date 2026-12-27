@@ -51,9 +51,8 @@
 # section "Automated maintenance + log fetcher").
 #
 # Each run ends with one JSON status line in /var/log/maint-status.jsonl,
-# the same as the Pi-hole VM and wazuh-home. It reaches Discord (#maintenance
-# in the VPS category) once the VPS has a Wazuh agent; until then it's only
-# written locally.
+# the same as the Pi-hole VM and wazuh-home. The VPS's Wazuh agent ships it,
+# and it ends up on Discord (#maintenance in the VPS category).
 #
 # Deploy to: /root/vps/main.sh on the VPS (mode 700, root).
 # Cron entry: see ./root_crontab.txt.

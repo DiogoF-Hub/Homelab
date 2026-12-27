@@ -151,7 +151,7 @@ copies; the reasons are in [`../vaultwarden/docs/hardening.md`](../vaultwarden/d
 
 ## Squid (done)
 
-The Debian package (`apt install squid`, Squid 6.13), not a container: the
+The Debian package (`apt install squid`), not a container: the
 nightly apt run patches it. Hardened so that no part of it runs as root:
 
 | Machine path | Repo copy | What |
@@ -287,4 +287,4 @@ Uses `needrestart` (kernel check, restarts services on old libraries) and
 - [x] Clean shutdown test (dmzgw-shutdown.service)
 - [x] Move to the DMZGW VLAN (2026-11-27), then the Vault VM cutover (2026-11-28)
 - [ ] Squid's and the sidecar's logs under `/srv/logs` for the TrueNAS pull (today TrueNAS pulls the nightly system log only; both logs already reach Wazuh through the agent)
-- [ ] Proxmox start order (after the Pi-hole VM, before the Vault VM)
+- [x] Proxmox start order (after the Pi-hole VM, before the Vault VM), see [`../proxmox/README.md`](../proxmox/README.md#vm-start-and-shutdown-order)

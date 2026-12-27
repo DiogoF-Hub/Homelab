@@ -12,7 +12,7 @@ The image used in all three compose flavors is the **`bunkerity/bunkerweb-all-in
 
 #### Why `:latest`, and what it costs
 
-Deliberate: security fixes land without a manual version bump, which for an internet-facing WAF matters more here than reproducibility does. Currently resolves to **BunkerWeb 1.6.13** (image built 2026-07-16), shipping **OWASP CRS 4.27.0**. Two consequences worth having written down:
+Deliberate: security fixes land without a manual version bump, which for an internet-facing WAF matters more here than reproducibility does. So this always runs the latest stable BunkerWeb, with whatever OWASP CRS version it ships. Two consequences worth having written down:
 
 * **CRS can change version on any pull, with no changelog gate.** `paranoia.conf` depends on the CRS **v4** variable names `tx.blocking_paranoia_level` and `tx.detection_paranoia_level`. Those were already renamed once, from `tx.paranoia_level` / `tx.executing_paranoia_level` in CRS 3.3.x, with no back-compatibility mapping in either direction. If a future CRS renames them again, `paranoia.conf` silently becomes a no-op: detection drops to PL1, every PL2 exclusion becomes dead weight, and nothing errors. The audit log simply goes quiet, which under the promotion gate below reads as success. This is the single most important reason the post-pull check exists.
 * **`:latest` only moves when you pull.** `podman-compose down` followed by `up -d` reuses the local image, so the tag by itself guarantees nothing about freshness. The nightly `docker-update.sh` is what actually advances it.
@@ -26,7 +26,7 @@ Post-pull verification commands (BunkerWeb version, CRS version, and proof that 
 | **ACME** | `AUTO_LETS_ENCRYPT: yes`, `LETS_ENCRYPT_CHALLENGE: dns` (or `http`), `LETS_ENCRYPT_DNS_PROVIDER: cloudflare` | Issues + renews Let's Encrypt certs. DNS-01 in `cf-tunnel` and `public-dns01`; HTTP-01 in `public-http01`. |
 | **Reverse proxy** | `USE_REVERSE_PROXY: yes`, `REVERSE_PROXY_HOST: http://vaultwarden:8080`, `REVERSE_PROXY_WS: yes` | Proxies all traffic to Vaultwarden. WS support is required for `/notifications/hub`. |
 | **TLS hardening** | `SSL_PROTOCOLS: TLSv1.3`, `SSL_CIPHERS_LEVEL: modern` | TLS 1.3 only (since 2026-12-08; TLS 1.2 had no post-quantum key exchange, so it was dropped, along with the `SSL_CIPHERS_CUSTOM` TLS 1.2 suite order); PQC hybrid key exchange (`SSL_ECDH_CURVE` defaults to `auto`, which selects X25519MLKEM768 on OpenSSL 3.5+). SSL Labs: **A** since this change (re-scan 2026-12-08), down from A+ with TLS 1.2 on; dropping TLS 1.2 was the only change. Kept on purpose: post-quantum key exchange for every client matters more than the grade, all the more after the Dec 2026 NSA post-quantum advisory. |
-| **Real client IP** | `USE_REAL_IP: yes`, `REAL_IP_HEADER: CF-Connecting-IP`, `REAL_IP_FROM: 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16` | `cf-tunnel` only: trusts Cloudflare's `CF-Connecting-IP` from the `cloudflared` hop. The two `public-*` flavors don't set this; BunkerWeb sees the real socket IP and forwards as `X-Forwarded-For`. |
+| **Real client IP** | `USE_REAL_IP: yes`, `USE_PROXY_PROTOCOL: yes`, `REAL_IP_HEADER: proxy_protocol`, `REAL_IP_FROM: 10.89.1.0/24 10.89.2.0/24 10.10.10.0/30` | The two `public-*` flavors: the VPS puts the client's IP in a PROXY protocol header, and only the podman networks and the tunnel are trusted to send one. `cf-tunnel` trusts Cloudflare's `CF-Connecting-IP` from the `cloudflared` hop instead. |
 | **Country blacklist** | `BLACKLIST_COUNTRY: CN RU KP IR SY CU VE BY` | Geo-blocks at the proxy. |
 | **UA blacklist** | `BLACKLIST_USER_AGENT: python-requests python-urllib python-httpx httpx wget go-http-client libwww-perl masscan` (plus BW's own auto-fetched list) | Blocks scripted clients and known bad UAs. |
 | **DNSBL** | `USE_DNSBL: yes`, `DNSBL_LIST: bl.blocklist.de dnsbl.dronebl.org` | Checks source IPs against public abuse lists. |
@@ -114,7 +114,7 @@ ModSecurity-specific custom configs (`modsec-crs/paranoia.conf`, `modsec-crs/exc
 
 > **Current state: the WAF is actively blocking.** As of 2026-06-16 the engine is set to `MODSECURITY_SEC_RULE_ENGINE: On` in all three compose files, so a request that crosses the CRS blocking threshold is now rejected (403), not just logged. Every rule match is still written to `/srv/bw-logs/modsec_audit.log` for review.
 >
-> How it got here: the engine ran in `DetectionOnly` for nearly two months while the Vaultwarden API exclusions were tuned. `modsec_audit.log` only retains 7 days (logrotate keeps the live file plus 7 rotated `.gz`), and that window showed only external scanners crossing the CRS blocking verdict (rule 949110), no legitimate traffic. The Vaultwarden API exclusions (below) were verified active against real live traffic, a genuine `/api/ciphers` sync and an `/admin/config` save, both returned HTTP 200 and both stayed sub-threshold. Only then was the engine flipped from `DetectionOnly` to `On`.
+> How it got here: the engine ran in `DetectionOnly` for nearly two months while the Vaultwarden API exclusions were tuned. `modsec_audit.log` only kept 7 days back then (14 today), and that window showed only external scanners crossing the CRS blocking verdict (rule 949110), no legitimate traffic. The Vaultwarden API exclusions (below) were verified active against real live traffic, a genuine `/api/ciphers` sync and an `/admin/config` save, both returned HTTP 200 and both stayed sub-threshold. Only then was the engine flipped from `DetectionOnly` to `On`.
 >
 > Rollback is trivial if a legitimate false positive ever surfaces: set `MODSECURITY_SEC_RULE_ENGINE` back to `DetectionOnly` in the compose file and recreate the container. ModSecurity now sits alongside CrowdSec (scenario-driven IP bans) and BunkerWeb's other plugins (country / UA / DNSBL / rate limit) as an active defence layer, not just a logging tripwire.
 
@@ -137,10 +137,10 @@ Three custom configs in `bunkerweb/custom-configs/` carry the CRS tuning:
     * Response-side rule (rule ID 95x / 98x) → `exclusions-after-crs.conf`
 4. Restart the proxy:
     ```bash
-    podman-compose -f docker-compose.public-dns01.yml restart bunkerweb
+    podman-compose restart bunkerweb
     ```
 5. Repeat the action that triggered the false positive. Confirm the rule no longer fires.
-6. **Done (2026-06-16):** after nearly two months in `DetectionOnly` (with `modsec_audit.log`'s 7-day retention window consistently showing only external scanners crossing the blocking threshold) and the exclusions verified against live `/api/ciphers` + `/admin/config` traffic, `MODSECURITY_SEC_RULE_ENGINE` was flipped from `DetectionOnly` to `On` in all three compose files. Rollback to `DetectionOnly` + recreate stays available if a legit FP surfaces.
+6. **Done (2026-06-16):** after nearly two months in `DetectionOnly` (with `modsec_audit.log`, 7 days at the time, consistently showing only external scanners crossing the blocking threshold) and the exclusions verified against live `/api/ciphers` + `/admin/config` traffic, `MODSECURITY_SEC_RULE_ENGINE` was flipped from `DetectionOnly` to `On` in all three compose files. Rollback to `DetectionOnly` + recreate stays available if a legit FP surfaces.
 
 ### Paranoia levels: detection PL2, blocking PL2
 
