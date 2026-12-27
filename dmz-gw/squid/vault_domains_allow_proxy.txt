@@ -150,11 +150,12 @@ hc-ping.com
 .mailjet.com
 
 # ================================
-# SWITCHED OFF, trial since 2026-12-25
+# NOT ALLOWED ANYMORE, off since 2026-12-25
 # ================================
 # Not used once in a month of Vault VM traffic (Wazuh, 2026-11-25 to
-# 2026-12-25), so the VM doesn't need a way out there. Same names in
-# vault_domains_allow_dns.txt.
+# 2026-12-25), and the nightly runs without them were clean, so they stay
+# off. Kept here only as a record of what was allowed and why. Same names
+# in vault_domains_allow_dns.txt.
 #
 # To bring one back, move its line up into the section it came from (noted
 # below, add the section again if it's gone) and take the # away:

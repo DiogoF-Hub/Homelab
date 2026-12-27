@@ -104,9 +104,9 @@ hc-ping.com
 # group. Listed here so the source of truth lives
 # in the repo even though Pi-hole stores the deployed copy.
 #
-#   (^|\.)debian\.pool\.ntp\.org$        # SWITCHED OFF 2026-12-25 (see the end). Debian NTP pool (0./1./2./3.)
-#   (^|\.)lencr\.org$                    # SWITCHED OFF 2026-12-25 (see the end). Let's Encrypt OCSP + issuer chain (r10/r11/e5/e6/x1/x2)
-#   (^|\.)argotunnel\.com$               # SWITCHED OFF 2026-12-25 (see the end). Cloudflared tunnel (region1./region2./protocol-v2./update./cfd-features./_v2-origintunneld._tcp/...)
+#   (^|\.)debian\.pool\.ntp\.org$        # OFF since 2026-12-25 (see the end). Debian NTP pool (0./1./2./3.)
+#   (^|\.)lencr\.org$                    # OFF since 2026-12-25 (see the end). Let's Encrypt OCSP + issuer chain (r10/r11/e5/e6/x1/x2)
+#   (^|\.)argotunnel\.com$               # OFF since 2026-12-25 (see the end). Cloudflared tunnel (region1./region2./protocol-v2./update./cfd-features./_v2-origintunneld._tcp/...)
 #   (^|\.)r2\.cloudflarestorage\.com$    # Cloudflare R2 bucket-prefix subdomains (not on dmz-gw since 2026-11-25: unused, anyone can create a bucket)
 #   (^|\.)bunkerity\.com$                # BunkerWeb assets / blacklist feeds (apex + subs)
 #   (^|\.)bunkerweb\.io$                 # BunkerWeb update + telemetry (apex + subs)
@@ -121,11 +121,12 @@ hc-ping.com
 #   (^|\.)vaultwarden-home(\.localdomain)?$ # VM's own hostname. Most libc lookups (logging, self-URLs) get .localdomain appended via /etc/resolv.conf's search directive, but some callers query the bare label directly (Go/Rust binaries that bypass nsswitch, or anything with ndots:0). Made the suffix optional so both `vaultwarden-home` and `vaultwarden-home.localdomain` resolve via Pi-hole's conditional forward to OPNsense (DHCP-leases known there).
 
 # ================================================================
-# SWITCHED OFF, trial since 2026-12-25
+# NOT ALLOWED ANYMORE, off since 2026-12-25
 # ================================================================
 # Not used once in a month of Vault VM traffic (Wazuh, 2026-11-25 to
-# 2026-12-25), so the VM doesn't need a way out there. Same names in
-# squid/vault_domains_allow_proxy.txt.
+# 2026-12-25), and the nightly runs without them were clean, so they stay
+# off. Kept here only as a record of what was allowed and why. Same names
+# in squid/vault_domains_allow_proxy.txt.
 #
 # To bring one back, move its line up into the section it came from (noted
 # below, add the section again if it's gone) and take the # away:
