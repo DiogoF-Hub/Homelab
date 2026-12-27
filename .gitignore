@@ -26,3 +26,10 @@ discord-webhooks.json
 # Host secrets: only the .example templates get committed
 truenas/truenas-script.env
 unifi/backup.env
+
+# Secrets that only belong on the machines: every .env (the templates and pihole/.env, which is empty, stay tracked), the VPS tunnel, the homelab CA and its certificates
+.env
+!pihole/.env
+vps/wireguard/wg0.conf
+https-generator/rootCA.*
+https-generator/certs/
