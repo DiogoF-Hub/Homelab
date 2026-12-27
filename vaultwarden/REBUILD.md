@@ -997,8 +997,8 @@ sudo /root/vault/setups_scripts/setup-minisign.sh
 After both run, **confirm the version constants in `lib.sh` match what
 just got pinned**:
 
-- `AGE_VERSION` (currently `v1.4.0`)
-- `MINISIGN_VERSION` (currently `2.0.1`)
+- `AGE_VERSION`
+- `MINISIGN_VERSION`
 
 If `setup-age.sh` pulled a newer version (e.g. `v1.5.0`) and you want
 to use it, edit `lib.sh`'s `AGE_VERSION`. The script does **not**
@@ -1166,12 +1166,12 @@ place:
 
 ```bash
 # A shell must be REFUSED (SFTP-only account):
-ssh -i /root/.ssh/fetcher_automation -p <ssh_port> fetcher@<vm-ip>
+ssh -i /root/.ssh/fetcher_vault_ecdsa521 -p <ssh_port> fetcher@<vm-ip>
 #   expect: "This service allows sftp connections only." and the connection closes
 
 # A file copy must work (plain scp = SFTP protocol; never add -O):
 mkdir -p /tmp/test-pull
-scp -i /root/.ssh/fetcher_automation -P <ssh_port> \
+scp -i /root/.ssh/fetcher_vault_ecdsa521 -P <ssh_port> \
     "fetcher@<vm-ip>:/srv/logs/main/main-$(date +%F).log" /tmp/test-pull/
 #   expect: the file lands in /tmp/test-pull/ (pick any log that exists)
 ```
@@ -1181,15 +1181,17 @@ scp -i /root/.ssh/fetcher_automation -P <ssh_port> \
 ```bash
 sudo su - poduser
 cd ~
-git clone <repo-url> vault                   # use this repo's clone URL (or your own fork). NOT 'vaultwarden', the dir name must match COMPOSE_DIR's basename in lib.sh
-cd vault/bunkerweb
+git clone <repo-url> homelab                 # use this repo's clone URL (or your own fork)
+cp -r homelab/vaultwarden vault              # only the vaultwarden folder; it has to be called 'vault', see below
+cd vault
 ```
 
 > **Path note:** `lib.sh` derives `COMPOSE_DIR` from the basename of
-> `ROOT_VAULT_DIR`, `/root/vault → /home/poduser/vault`. If you check
-> the repo out as `~/vaultwarden` instead of `~/vault`, `stop_containers()`
-> in `lib.sh` will `cd` into the wrong directory and silently fail to
-> stop running containers, corrupting the next backup. Match the name.
+> `ROOT_VAULT_DIR`, `/root/vault → /home/poduser/vault`. The scripts run
+> `podman-compose` there without a file name, so the compose file has to sit
+> directly in that folder, as `docker-compose.yml` (below). With another
+> folder name or without that file, `stop_containers()` finds no containers,
+> says there's nothing to stop, and the next backup copies a live database.
 
 Copy `.env.template` → `.env` and fill in **every** value. The file is
 grouped by purpose (infra / ACME / tunnel / BunkerWeb UI / CrowdSec /
@@ -1250,6 +1252,17 @@ repo as fully-working references; pick whichever fits your situation:
   flavor would need the same VPS-passthrough wiring as `public-dns01`
   to actually be reachable.
 
+Save the one you picked as `docker-compose.yml`, the name the scripts, the
+shutdown unit and every command below rely on:
+
+```bash
+# Still as poduser, in ~/vault:
+cp docker-compose.public-dns01.yml docker-compose.yml
+podman-compose config --services             # must list bunkerweb, crowdsec, crowdsec-web-ui, vaultwarden
+```
+
+From then on `docker-compose.yml` is the live file, change that one.
+
 Also place the poduser-side launcher script:
 
 ```bash
@@ -1259,7 +1272,7 @@ chmod 700 /home/poduser/vault/start-containers.sh
 ```
 
 (The script `cd`s into `/home/poduser/vault/` hardcoded, that's why the
-repo checkout has to be at exactly that path.)
+folder has to be at exactly that path.)
 
 ## Phase 11, Cloudflare Tunnel (cf-tunnel flavour only)
 
@@ -1368,15 +1381,15 @@ WireGuard".
 
 ## Phase 12, First boot of the stack
 
-(Commands below use `docker-compose.public-dns01.yml`, the flavor
-actually running in this deployment. Substitute the filename of
-whichever flavor you picked in Phase 10.)
+(`podman-compose` takes the `docker-compose.yml` from Phase 10. Its `up`
+prints every environment variable, passwords included, hence the
+`/dev/null`.)
 
 ```bash
 # As poduser:
-cd ~/vault/bunkerweb
-podman-compose -f docker-compose.public-dns01.yml up -d
-podman-compose -f docker-compose.public-dns01.yml logs -f bunkerweb
+cd ~/vault
+podman-compose up -d >/dev/null 2>&1
+podman-compose logs -f bunkerweb
 ```
 
 What to watch for on first boot, in order:
@@ -1630,8 +1643,8 @@ This is where you verify the rebuild worked. Not theoretical, do it.
    ```
 5. Stop the stack on the VM:
    ```bash
-   cd ~/vault/bunkerweb
-   podman-compose -f docker-compose.public-dns01.yml down
+   cd ~/vault
+   podman-compose down
    ```
 6. Rsync the restored `vw-data/` into place:
    ```bash
@@ -1642,7 +1655,7 @@ This is where you verify the rebuild worked. Not theoretical, do it.
 7. Bring the stack back up and log in with your real master password.
    Confirm an entry you recognize.
    ```bash
-   podman-compose -f docker-compose.public-dns01.yml up -d
+   podman-compose up -d >/dev/null 2>&1
    ```
 
 If step 7 fails, your backup is broken. Fix it **before** you trust
@@ -1699,7 +1712,7 @@ Per docs/bunkerweb.md §ModSecurity / OWASP CRS:
      response-side rules (95x / 98x)
 3. Restart BunkerWeb after each exclusion:
    ```bash
-   podman-compose -f docker-compose.public-dns01.yml restart bunkerweb
+   podman-compose restart bunkerweb
    ```
 4. The engine is already `On` in the shipped compose (flipped 2026-06-16
    after the audit log ran clean). Roll it back to `DetectionOnly` and
@@ -1716,7 +1729,7 @@ Known exclusions table (one row per excluded CRS rule) lives in
 
 Tick all of these before declaring the rebuild done:
 
-- [ ] `podman ps` shows 3 (`public-http01` / `public-dns01`) or 4
+- [ ] `podman ps` shows 4 (`public-http01` / `public-dns01`) or 5
       (`cf-tunnel`) containers, all healthy.
 - [ ] **If using the Edge VPS topology** (Phase 11 alternate): VPS
       shows `wg show` recent handshake, `nginx -t` passes, port 443
@@ -1779,14 +1792,14 @@ If the old VM is still reachable:
 
 1. `rsync` `/srv/vw-data`, `/srv/vw-logs`, `/srv/bw-logs`, `/srv/backups`,
    `/srv/logs`, the entire `/root/vault/` directory (scripts + crypto
-   material), `.env`, and the `~/vault` repo checkout off to your
+   material), and the `~/vault` folder (compose, configs, `.env`) off to your
    workstation.
 2. Stand up the new VM per Phases 1–9.
 3. Drop the rsynced data into place:
    - `/srv/*` → restore directly to `/srv/`.
    - `/root/vault/` → restore directly to `/root/vault/`. Re-apply
      ownership: `sudo chown -R root:root /root/vault && sudo chmod 700 /root/vault`.
-   - `.env` → `~/vault/bunkerweb/.env` on the poduser side.
+   - the `~/vault` folder → `/home/poduser/vault/`, `.env` included.
 4. Skip to Phase 12 (first boot), then Phase 14 (cron), then
    Phase 18 (checklist). You've avoided the restore-from-encrypted-bundle
    dance, which saves an hour, but **still do Phase 15 once a quarter**
