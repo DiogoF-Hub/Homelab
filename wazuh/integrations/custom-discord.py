@@ -719,6 +719,18 @@ def _tool_update_line(tool, version):
         line += f" ([release notes]({TOOL_RELEASES[tool].format(v=tag)}))"
     return line
 
+# Ubiquiti's release notes, one short address per product and version.
+UNIFI_RELEASE = "https://community.ui.com/releases/r/{product}/{v}"
+
+def _unifi_update(product, change):
+    """'old → new' of a UniFi update plus a link to the new version's release
+    notes. product: uosserver (UniFi OS Server), network (UniFi Network) or
+    uap (access points). No link if the new version isn't a plain number."""
+    new = re.match(r"\d+(?:\.\d+)+", change.rsplit("→", 1)[-1].strip())
+    if not new:
+        return change
+    return f"{change} ([release notes]({UNIFI_RELEASE.format(product=product, v=new.group())}))"
+
 def _maint_images(data):
     """'Docker images updated' value: one line per image with old -> new
     version (images_detail, ';'-separated) and a release-notes link; falls
@@ -882,9 +894,9 @@ def format_host_maintenance(alert):
             # makes the run degraded (so the report pings)
             fields.append({"name": "Backups", "value": data["backup"][:1024], "inline": False})
         if data.get("uos_updated"):
-            fields.append({"name": "📡 UniFi OS Server updated", "value": data["uos_updated"], "inline": False})
+            fields.append({"name": "📡 UniFi OS Server updated", "value": _unifi_update("uosserver", data["uos_updated"]), "inline": False})
         if data.get("network_updated"):
-            fields.append({"name": "📡 UniFi Network updated", "value": data["network_updated"], "inline": False})
+            fields.append({"name": "📡 UniFi Network updated", "value": _unifi_update("network", data["network_updated"]), "inline": False})
     if role == "opnsense":
         # opnsense-monitor.py report: only checks (configctl firmware probe),
         # you update by hand in the GUI. A major release (e.g. 27.1) is its
@@ -1212,7 +1224,7 @@ def format_unifi_update(alert):
         "color": 3447003,  # blue, like a report with an update in it
         "fields": [
             {"name": "Device",   "value": (device or "N/A")[:1024], "inline": True},
-            {"name": "Firmware", "value": f"{old} → {new}"[:1024],  "inline": True},
+            {"name": "Firmware", "value": _unifi_update("uap", f"{old} → {new}")[:1024], "inline": True},
         ],
         "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
     }

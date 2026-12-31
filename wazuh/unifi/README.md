@@ -57,7 +57,7 @@ Every UniFi event is stored in Wazuh (dashboard). Only the ones marked **@** or 
 | Wi-Fi client disconnected 8 times in a minute (401, same client) | 100153 | **@** (possible deauth attack) |
 | **Wrong Wi-Fi password**, 3 times in 10 minutes by the same device (from the access points) | 100962 (ours) | **@**, then quiet for 5 minutes for that device and Wi-Fi |
 | Wrong Wi-Fi password, the attempts before and after that | 100961 (ours) | dashboard only |
-| Device Updated (510), new access point firmware | 100951 (ours) | **@** in **#maintenance**, `old → new` |
+| Device Updated (510), new access point firmware | 100951 (ours) | **@** in **#maintenance**, `old → new` with a link to the release notes |
 | Network Updated (578) | 100199 (catch-all) | dashboard only, the nightly report has it |
 | UniFi OS event, e.g. `updates` ("Network has been updated to ...") | 100103 | **post**, no @ |
 | UniFi OS console login (type `admins`) | 100103 | dashboard only |
