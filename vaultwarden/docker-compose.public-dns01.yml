@@ -220,6 +220,12 @@ services:
       # affected by either setting.
       SSL_PROTOCOLS: "TLSv1.3"
       SSL_CIPHERS_LEVEL: "modern"
+      # Key exchange, since 2026-12-31: ML-KEM-768 first, P-384 / P-521 for
+      # clients without it. The default ("auto") also offers X25519 and P-256,
+      # the small curves NIST calls deprecated. Every current Bitwarden app and
+      # browser has at least P-384. With a fixed list a newer group has to be
+      # added here by hand.
+      SSL_ECDH_CURVE: "X25519MLKEM768:secp384r1:secp521r1"
 
       # HTTP->HTTPS redirect, pinned so a future BunkerWeb default change
       # can't silently drop it. AUTO_REDIRECT redirects when HTTPS is
