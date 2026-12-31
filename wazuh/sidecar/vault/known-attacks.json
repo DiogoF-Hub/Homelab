@@ -117,7 +117,7 @@
         {"in": "uri", "re": "/proc/(self|1)/environ"},
         {"in": "body", "re": "/proc/(self|1)/environ"},
         {"in": "path", "re": "/process\\.env$"},
-        {"in": "body", "re": "\\.\\./[./]*\\.env\\b"}
+        {"in": "body", "re": "\\.\\./[./]{0,40}\\.env\\b"}
       ]
     },
     {

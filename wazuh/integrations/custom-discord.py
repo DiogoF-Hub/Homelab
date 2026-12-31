@@ -442,6 +442,13 @@ def _known_line(data):
     return f"\nKnown attack: {name}" + (f" ({cve})" if cve else "")
 
 
+def _odd_line(data):
+    """Second description line when modsec-tail found the request itself
+    unusual (odd_request, e.g. thousands of ../ in a row)."""
+    odd = re.sub(r"[`*_~|>\\]", "", str(data.get("odd_request") or ""))[:150]
+    return f"\n⚠️ **Unusual request:** {odd}. Have a look at it, it's not one of the usual scans." if odd else ""
+
+
 def _modsec_outcome(data):
     """
     The line under the title: who stopped the request. ModSecurity itself
@@ -497,7 +504,9 @@ MODSEC_NEW_MUTE_SECONDS = 6 * 3600
 def _modsec_new_key(data):
     rules = sorted({r for r in str(data.get("rule_ids") or "").split(",")
                     if r and not r.startswith(("949", "959", "980"))})
-    return "new|" + ",".join(rules)
+    # an unusual request gets its own mute, a normal one with the same rules
+    # must not hide it
+    return "new|" + ",".join(rules) + ("|odd" if data.get("odd_request") else "")
 
 
 def format_modsecurity(alert):
@@ -566,7 +575,7 @@ def format_modsecurity(alert):
     return {
         "title": title,
         "color": color,
-        "description": _modsec_outcome(data) + _known_line(data),
+        "description": _modsec_outcome(data) + _odd_line(data) + _known_line(data),
         "fields": extra + [
             {"name": "Agent",         "value": agent_name,           "inline": True},
             {"name": "Source IP",     "value": src_ip,               "inline": True},

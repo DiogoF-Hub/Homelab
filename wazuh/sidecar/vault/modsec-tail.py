@@ -153,6 +153,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 # ---------------------------------------------------------------------
 # Config
@@ -266,6 +267,20 @@ def deobfuscate(text):
     attacker's own escaping."""
     return _ESCAPE_RE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), text)
 
+# A path chain (../../..) longer than this is no normal attack, scanners use
+# a few dozen characters. Such a request never counts as a known attack, so
+# it always pings, and the message says why. Somebody may be trying to keep
+# the patterns in known-attacks.json busy with it.
+ODD_CHAIN = 100
+_CHAIN_RE = re.compile(r"[./\\]+")
+
+def odd_request(*texts):
+    """What's unusual about the size of a request, in words, or ""."""
+    longest = max((m.end() - m.start() for t in texts for m in _CHAIN_RE.finditer(t)), default=0)
+    if longest <= ODD_CHAIN:
+        return ""
+    return f"{longest:,} characters of ../ in a row, normal attacks use a few dozen"
+
 # CRS anomaly-score band thresholds. Tier boundaries the manager rules
 # key on via the `band` field. Picked from observed data: routine
 # secret-file scanning scores 5-10, real multi-vector attacks score
@@ -274,15 +289,17 @@ SCORE_MID_MIN = 10    # score >= this -> "mid"
 SCORE_HIGH_MIN = 30   # score >= this -> "high" (the Discord tier)
 
 # Size caps, in UTF-8 bytes. FIELD_MAX stays under the indexer's 32766-byte
-# keyword limit; LINE_MAX under Wazuh's ~64 KB event line.
-LINE_MAX = 60000
+# keyword limit. ALERT_MAX is about the finished alert, see alert_size():
+# wazuh-integratord skips anything over 64 KB ("Overlong JSON alert" in
+# ossec.log), and then nothing reaches Discord.
+ALERT_MAX = 65000
 FIELD_MAX = 30000
 BODY_MAX = 16000
 BLOCK_MAX = 8000      # req_headers, resp_headers, matches, matched_data, rule_msgs
 URI_MAX = 4000
 VALUE_MAX = 1024      # single header values, deny_reason
 
-# If a line is still over LINE_MAX, shrink these in order until it fits
+# If the alert would still be over ALERT_MAX, shrink these in order until it fits
 # (0 = drop, leaving a note with the original size).
 SHRINK_STEPS = (
     ("raw", 0),
@@ -310,10 +327,11 @@ MAX_WHERE = 10
 
 # Rules whose firing IS the block with the engine On: 949110 (inbound score
 # over threshold -> 403), 959100 (outbound score -> response blocked),
-# 200002 (request body failed to parse -> 400). Everything else only adds
-# to a score, so a lone PL2 match on a request that went through doesn't
-# count as blocked.
-VERDICT_RULES = ("949110", "959100", "200002")
+# 200002 (request body failed to parse, or too many values -> 400), 98002xx
+# (BunkerWeb's own versions of it, body over 128 KB for example) and 100094
+# (our limit on the number of values). Everything else only adds to a score,
+# so a lone PL2 match on a request that went through doesn't count as blocked.
+VERDICT_RULES = ("949110", "959100", "200002", "9800200", "9800201", "9800203", "100094")
 
 # Request headers that also get their own field, case-insensitive. Bitwarden
 # clients send Bitwarden-Client-Name (web / browser / desktop / mobile /
@@ -1004,6 +1022,9 @@ def flatten(txn, denials):
         "rules": ",".join(rule_ids), "attacks": ",".join(info["attacks"]),
         "_headers": lower_headers,
     })
+    odd = odd_request(unquote(uri), deobfuscate(body))
+    if odd:
+        known_attack = known_cve = ""
 
     event = {
         "event_type":    EVENT_TYPE,
@@ -1055,6 +1076,7 @@ def flatten(txn, denials):
         "nginx_conn":    denial["conn"] if denial else "",
         "known_attack":  known_attack,
         "known_cve":     known_cve,
+        "odd_request":   odd,
         "via_cf_worker": cap(lower_headers.get("cf-worker", ""), VALUE_MAX),
         "raw":           raw if raw_bytes <= FIELD_MAX else f"[dropped, {raw_bytes} bytes, over the field cap]",
         "raw_bytes":     raw_bytes,
@@ -1063,11 +1085,18 @@ def flatten(txn, denials):
     }
     return event
 
+def alert_size(line):
+    """Bytes of the alert Wazuh makes out of a line: every field once in
+    data, the whole line once more (escaped) in full_log, plus the rule,
+    agent and so on."""
+    escaped = json.dumps(line, ensure_ascii=False)
+    return len((line + escaped).encode("utf-8", "replace")) + 3000
+
 def to_line(event):
-    """JSON line for the event, shrunk per SHRINK_STEPS if over LINE_MAX."""
+    """JSON line for the event, shrunk per SHRINK_STEPS if over ALERT_MAX."""
     line = json.dumps(event, ensure_ascii=False)
     for field, limit in SHRINK_STEPS:
-        if len(line.encode("utf-8", "replace")) <= LINE_MAX:
+        if alert_size(line) <= ALERT_MAX:
             break
         value = str(event.get(field) or "")
         if not value:
