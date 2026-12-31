@@ -629,14 +629,16 @@ services:
       # - UNAUTHENTICATED_RATELIMIT_* : what works without being logged in,
       #                        like the step before the password, password
       #                        hints and "log in with device" (20 per IP, then
-      #                        1 more every 60s; VW default is 50). Sync, saving
+      #                        1 more every 5s; VW default is 50, then 1 per
+      #                        60s). 5s because a phone waiting for the approval
+      #                        asks every 4s, for up to 5 minutes. Sync, saving
       #                        and token refresh don't count.
       ADMIN_RATELIMIT_MAX_BURST: "10"
       ADMIN_RATELIMIT_SECONDS: "300"
       LOGIN_RATELIMIT_MAX_BURST: "3"
       LOGIN_RATELIMIT_SECONDS: "60"
       UNAUTHENTICATED_RATELIMIT_MAX_BURST: "20"
-      UNAUTHENTICATED_RATELIMIT_SECONDS: "60"
+      UNAUTHENTICATED_RATELIMIT_SECONDS: "5"
 
       # Icons: use Bitwarden's central icon service instead of fetching directly
       # from each saved login's website. Keeps outbound allowlist to a single
