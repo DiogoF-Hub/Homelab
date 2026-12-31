@@ -25,6 +25,7 @@ Debian netinst, guided partitioning (one partition + swap), only SSH server and 
 | Admin access from my devices | `UNIFI_Admin_Ports` (11443, 2222), VLANLAN rule `Diogo_Devices` → `UNIFI` above the block rule. Tailscale through `Admin_Nets`. |
 | Internet (updates, UniFi) | `UNIFI` is in `MGMT_Internet_Hosts` |
 | APs | `U7_PRO_1` / `U7_PRO_2` (`.31` / `.32`), in `MGMT_Internet_Hosts` so they can download firmware; they still can't reach other private ranges (the RFC1918 block comes first) |
+| APs ping their gateway | VLANMGMT rule `APs` → VLANMGMT net, ICMP, "Allow UniFi APs to ping", above the block rule: the APs ping `192.168.20.1` and the RFC1918 block stopped that |
 | DNS, NTP | the VLANMGMT rules every VLAN 20 host uses |
 | Wazuh agent | `MGMT_Wazuh_Agents` (`PVE`, `UNIFI`) is the source of the VLANMGMT agent rule |
 | Syslog to Wazuh | VLANMGMT rule `UNIFI` → `WAZUH` UDP 5140, above the block rule: the controller's activity log (CEF), see [Wazuh: agent and syslog](#wazuh-agent-and-syslog) |
