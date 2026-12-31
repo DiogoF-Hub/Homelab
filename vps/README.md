@@ -576,6 +576,15 @@ Two files to deploy from this folder:
    to the bottom of `/etc/nginx/nginx.conf` on the VPS, OUTSIDE
    the existing `http {}` block.
 
+Then give nginx more slots. Debian's 768 per worker are gone with about
+768 visitors in total (two workers, two slots per visitor), the limit of
+50 connections per IP in `passthrough.conf` is the other half:
+
+```bash
+sudo sed -i -e 's/worker_connections 768;/worker_connections 8192;/' -e 's/^worker_processes auto;/worker_processes auto;\nworker_rlimit_nofile 20000;/' /etc/nginx/nginx.conf
+grep -nE 'worker_(connections|rlimit_nofile)' /etc/nginx/nginx.conf   # 20000 and 8192
+```
+
 Then **remove the Debian default site** so the http {} block doesn't
 race the stream block for port 80:
 
