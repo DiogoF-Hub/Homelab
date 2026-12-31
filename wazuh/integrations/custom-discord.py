@@ -33,7 +33,10 @@ WIRED SOURCES (the main ones; main() has them all):
   - unifi  : the UniFi controller's activity log (CEF syslog, rules by
              ph0tacular/unifi-wazuh, see unifi/README.md). Only the rules in
              UNIFI_ALERTS post (plus our 100950, device back online);
-             @ on everything except a UniFi OS event.
+             @ on everything except a UniFi OS event. Our 100951 (an access
+             point got new firmware) goes to the UniFi #maintenance instead,
+             and 100962 is a wrong Wi-Fi password, 3 times in 10 min, from
+             the access points' own log.
 
 WEBHOOKS / SECRETS: the committed copy carries PLACEHOLDER URLs. The real
 per-channel webhooks live in a side-file on the manager,
@@ -1098,8 +1101,10 @@ def format_firewall(alert):
 # --- unifi: the UniFi controller's activity log -------------------------
 #
 # Rule IDs are ph0tacular/unifi-wazuh's (unifi/README.md), plus our own
-# 100950 (device back online, unifi/unifi_rules_override.xml). Only these
-# post; logins, config changes, adoptions and client connects / roams stay
+# 100950 (device back online) and 100962 (wrong Wi-Fi password), both in
+# unifi/unifi_rules_override.xml. Only these post to #unifi, which is for
+# problems: updates go to #maintenance (100951, format_unifi_update). The rest,
+# logins, config changes, adoptions and client connects / roams stay
 # in the dashboard. There's no UniFi switch, so the PoE budget rules
 # (100125, 100127) aren't here either. Each entry: (title, embed color,
 # @ or not).
@@ -1110,7 +1115,13 @@ UNIFI_ALERTS = {
     "100950": ("🟢 UniFi device back online",   3066993,  True),   # green
     "100131": ("⚠️ UniFi device update failed", 15158332, True),
     "100153": ("📶 Frequent Wi-Fi disconnects", 15158332, True),
+    "100962": ("🔑 Wrong Wi-Fi password",       16753920, True),
 }
+
+# A device with an old saved password retries forever, so 100962 posts once
+# per device and Wi-Fi in this time. Every attempt is in Wazuh (100961).
+UNIFI_WIFI_SEEN_FILE = "/var/ossec/logs/custom-discord-unifi-wifi-seen.json"
+UNIFI_WIFI_MUTE_SECONDS = 300
 
 # A UniFi OS event (100103) is anything from the console layer, e.g.
 # "Network has been updated to ...". Its CEF line is malformed, so there's
@@ -1164,6 +1175,61 @@ def format_unifi(alert):
         "title": title,
         "color": color,
         "fields": fields,
+        "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
+    }
+
+
+# A "Device Updated" event (510) has the new firmware in UNIFIdeviceVersion
+# and the old one in UNIFIdevicePriorVersion. The decoder extracts neither,
+# so both are read from the raw line, like the duration above.
+def unifi_versions(alert):
+    line = alert.get("full_log", "")
+    old = re.search(r"UNIFIdevicePriorVersion=(\S+)", line)
+    new = re.search(r"UNIFIdeviceVersion=(\S+)", line)
+    return (old.group(1) if old else "?", new.group(1) if new else "?")
+
+def format_unifi_update(alert):
+    """
+    Embed for rule 100951: an access point updated its firmware. main.sh on
+    unifi-home reports the UniFi OS and Network versions but can't see the
+    access points', and they update an hour after its run.
+    """
+    data = alert.get("data", {})
+    old, new = unifi_versions(alert)
+    device = " · ".join(v for v in (data.get("uni_devname"), data.get("uni_devmodel"),
+                                    data.get("uni_devip")) if v)
+    return {
+        "title": "📡 UniFi device updated",
+        "color": 3447003,  # blue, like a report with an update in it
+        "fields": [
+            {"name": "Device",   "value": (device or "N/A")[:1024], "inline": True},
+            {"name": "Firmware", "value": f"{old} → {new}"[:1024],  "inline": True},
+        ],
+        "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
+    }
+
+def format_unifi_wifi_password(alert):
+    """
+    Embed for rule 100962: the same device gave a wrong password for the
+    same Wi-Fi 3 times in 10 min. The fields are the JSON rsyslog builds
+    from the access point's log line (unifi/rsyslog-unifi.conf). Only the
+    MAC is known, the device never got in.
+    """
+    data = alert.get("data", {})
+    title, color, _ = UNIFI_ALERTS["100962"]
+    wifi = data.get("wifi_name") or "unknown"
+    if wifi == "unknown":       # not in unifi-wifi-names.json
+        wifi = f"unknown ({data.get('wifi_interface', '?')})"
+    return {
+        "title": title,
+        "color": color,
+        "fields": [
+            {"name": "Wi-Fi",        "value": wifi,                          "inline": True},
+            {"name": "Band",         "value": data.get("wifi_band", "N/A"),  "inline": True},
+            {"name": "Access point", "value": data.get("ap_name", "N/A"),    "inline": True},
+            {"name": "Device",       "value": data.get("client_mac", "N/A"), "inline": True},
+            {"name": "Attempts",     "value": "3 or more in 10 min",         "inline": True},
+        ],
         "footer": {"text": format_timestamp(alert.get("timestamp", "N/A"))},
     }
 
@@ -1496,6 +1562,21 @@ def main():
         if "REPLACE_WITH" in WEBHOOKS.get(channel, "REPLACE_WITH"):
             channel = "maintenance"
         deliver(channel, format_conffile(alert))
+
+    # --- unifi: an access point updated its firmware (100951). An update
+    #     like the ones in the nightly report, so same channel (and same
+    #     fallback) and an @; #unifi stays for problems. ---
+    elif str(rule.get("id")) == "100951":
+        channel = "maintenance-unifi"
+        if "REPLACE_WITH" in WEBHOOKS.get(channel, "REPLACE_WITH"):
+            channel = "maintenance"
+        deliver(channel, format_unifi_update(alert))
+
+    # --- unifi: wrong Wi-Fi password, 3 attempts by one device (100962). ---
+    elif str(rule.get("id")) == "100962":
+        key = f"{data.get('client_mac')}|{data.get('wifi_name')}"
+        if _first_in_window(key, UNIFI_WIFI_SEEN_FILE, UNIFI_WIFI_MUTE_SECONDS):
+            deliver("unifi", format_unifi_wifi_password(alert))
 
     # --- unifi: only the rules in UNIFI_ALERTS; @ per UNIFI_ALERTS. A UniFi
     #     OS console login (type "admins") isn't posted. ---

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nomatch": "unknown",
+  "type": "string",
+  "table": [
+    { "index": "wifi0ap0", "value": "Home" },
+    { "index": "wifi1ap2", "value": "Home" },
+    { "index": "wifi2ap4", "value": "Home" },
+    { "index": "wifi0ap1", "value": "Guest" },
+    { "index": "wifi1ap3", "value": "Guest" },
+    { "index": "wifi2ap5", "value": "Guest" },
+    { "index": "wifi0ap6", "value": "IoT" }
+  ]
+}

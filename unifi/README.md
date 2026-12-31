@@ -29,6 +29,7 @@ Debian netinst, guided partitioning (one partition + swap), only SSH server and 
 | DNS, NTP | the VLANMGMT rules every VLAN 20 host uses |
 | Wazuh agent | `MGMT_Wazuh_Agents` (`PVE`, `UNIFI`) is the source of the VLANMGMT agent rule |
 | Syslog to Wazuh | VLANMGMT rule `UNIFI` → `WAZUH` UDP 5140, above the block rule: the controller's activity log (CEF), see [Wazuh: agent and syslog](#wazuh-agent-and-syslog) |
+| AP syslog to Wazuh | VLANMGMT rule `APs` → `WAZUH` UDP 5140, above the block rule: the APs' own log, only wrong Wi-Fi passwords are kept |
 | TrueNAS log pull | `UNIFI` is in `Fetch_Hosts` |
 
 The APs sit in VLAN 20 too, so inform, STUN and discovery never cross the firewall.
@@ -69,7 +70,7 @@ Podman's pasta listens on normal host sockets, so (unlike Docker) UFW really fil
 
 The UniFi times stay clear of `main.sh` at 04:00 (it may reboot the VM) and of the Pi-hole's own run at 04:15-04:30: the Pi-hole is the controller's only DNS server, so a download in that window could fail.
 
-`main.sh` never touches UniFi. It reports both versions every night, and `old → new` (with an @) the night after an automatic update, so the Discord report shows whether they happen. It also checks that `uosserver` is running and the UI answers. A controller that's down is degraded, not a fail.
+`main.sh` never touches UniFi. It reports both versions every night, and `old → new` (with an @) the night after an automatic update, so the Discord report shows whether they happen. It can't see the AP firmware, so an AP update gets its own message in the same channel, right when it happens (from the controller's log, through Wazuh). It also checks that `uosserver` is running and the UI answers. A controller that's down is degraded, not a fail.
 
 **Reboot after every upgrade** (stricter than the other hosts): the container keeps running on the podman, conmon, crun and pasta it started with, and nothing restarts it after those are upgraded (rootless Podman has no daemon, needrestart doesn't look inside). So `main.sh` reboots whenever it upgraded at least one package; nights with nothing to install don't reboot. The APs keep working while the controller is down, and the stop-order drop-in makes the shutdown clean. Logs in `/srv/logs/system` (30 days), status line in `/var/log/maint-status.jsonl`, report in the UniFi category's #maintenance (webhook key `maintenance-unifi`).
 
@@ -177,9 +178,9 @@ UFW: deny in, allow out; 2222 and 11443 from anywhere, 8080, 3478/udp and 10001/
 
 Agent `unifi-home` (same version as the manager), installed with the dashboard's `dpkg -i` command, enrolled with the password in `/var/ossec/etc/authd.pass` (640 root:wazuh, deleted after), Wazuh apt repo added and `apt-mark hold wazuh-agent`. [`agent-localfile.xml`](agent-localfile.xml) appended to `ossec.conf`: `fail2ban.log` and `maint-status.jsonl`.
 
-UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../wazuh/unifi/README.md`](../wazuh/unifi/README.md).
+UniFi's own events don't go through the agent: the controller sends them as CEF syslog straight to wazuh-home (UDP 5140, VLANMGMT rule `UNIFI` → `WAZUH`), see [`../wazuh/unifi/README.md`](../wazuh/unifi/README.md). The APs send their own log to the same port (they use the same SIEM setting), where only wrong Wi-Fi passwords are kept.
 
-**Discord notifications:** the important ones are posted to #unifi (device offline and back online, failed update, AP underpowered, a client kicked off over and over). The full list, and what stays in the dashboard, is in [What reaches Discord](../wazuh/unifi/README.md#what-reaches-discord).
+**Discord notifications:** the important ones are posted to #unifi (device offline and back online, failed update, AP underpowered, a client kicked off over and over, a wrong Wi-Fi password 3 times). AP firmware updates go to #maintenance. The full list, and what stays in the dashboard, is in [What reaches Discord](../wazuh/unifi/README.md#what-reaches-discord).
 
 ## TrueNAS pull
 

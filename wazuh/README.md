@@ -18,9 +18,10 @@ This folder holds the Wazuh-side configuration for the Vaultwarden stack: struct
 | **OPNsense firewall** (syslog) | blocked traffic from / to the Vault VM | 100700-100701 (on built-in 87701) | #firewall, once per connection per 3 min |
 | **OPNsense health** (`opnsense/opnsense-monitor.py`, every 5 min, syslog) | the firewall box itself | 100710-100712 | #opnsense-health, only problems (100712) |
 | **pve-home health** (`proxmox/pve-health.py`, every 5 min) | ZFS rpool, every disk's SMART (the rpool NVMe + the TrueNAS HDDs), temperatures, the NIC, PCIe errors, ECC, kernel events (NVMe resets, OOM-killed / crashed VMs), unclean reboots | 100900-100902 | #pve-health, only what's broken or about to break, always @ (the script decides: new problem, threshold crossed, or a daily reminder) |
-| **UniFi controller** (CEF syslog) | admin logins, config changes, devices, PoE, Wi-Fi clients | ph0tacular/unifi-wazuh 100102-100210 | #unifi, six rules only (UniFi OS event, AP underpowered, device offline, device back online, failed update, disconnect storms); all @ except the UniFi OS event |
+| **UniFi controller** (CEF syslog) | admin logins, config changes, devices, PoE, Wi-Fi clients | ph0tacular/unifi-wazuh 100102-100210, ours 100950-100951 | #unifi, six rules only (UniFi OS event, AP underpowered, device offline, device back online, failed update, disconnect storms); all @ except the UniFi OS event. AP firmware updates: @ in the UniFi #maintenance |
+| **UniFi access points** (syslog) | wrong Wi-Fi passwords, with Wi-Fi name, band, AP and device | ours 100961-100962 | #unifi with an @, at 3 attempts in 10 min by one device |
 
-One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in [`vaultwarden/ideas.md`](../vaultwarden/ideas.md)), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701, OPNsense health 100710-100712, Squid allowed requests 100800, pve-home health 100900-100902, UniFi override (device back online) 100950, UniFi (ph0tacular/unifi-wazuh) 100102-100210. The retired text-log DNS pipeline used 100190-100210; the UniFi set overlaps it, which is fine because nothing live uses those IDs any more (checked in the manager's rules on 2026-12-02). Keep our own new pipelines at 100250 and up.
+One integrator, `integrations/custom-discord.py`, fans these out to per-channel Discord webhooks (the data-field filter lives in the script + a `discord-webhooks.json` side-file on the manager holds the real URLs; `integrations/manager-discord-integration.xml` has the `<integration>` blocks that decide which alerts reach it). Rule-ID map: DNS 100250-100253, ModSecurity 100300-100305, BunkerWeb denials 100320-100321 (100310 is reserved by a sketch in [`vaultwarden/ideas.md`](../vaultwarden/ideas.md)), fail2ban 100400-100401, maintenance 100500-100502, host maintenance 100510-100512, dpkg config files 100600-100601, OPNsense firewall 100700-100701, OPNsense health 100710-100712, Squid allowed requests 100800, pve-home health 100900-100902, UniFi override (device back online, new firmware) 100950-100951, wrong Wi-Fi passwords 100961-100962, UniFi (ph0tacular/unifi-wazuh) 100102-100210. The retired text-log DNS pipeline used 100190-100210; the UniFi set overlaps it, which is fine because nothing live uses those IDs any more (checked in the manager's rules on 2026-12-02). Keep our own new pipelines at 100250 and up.
 
 Squid needs no agent-side file: the Wazuh agent installer auto-discovers `/var/log/squid/access.log` on dmz-gw (as long as Squid is installed before the agent), and the squid decoder is built into Wazuh. The built-in rules only alert on error codes, so allowed requests would stay at level 0 (archives only, 30 days, no `rule.*` fields); [`squid/manager-squid-rules.xml`](squid/manager-squid-rules.xml) lifts them to level 3 (rule 100800) so every request is in the alerts index for 180 days.
 
@@ -41,7 +42,7 @@ wazuh/
 ├── squid/        manager-squid-rules.xml   (no agent file: the agent installer finds Squid's access.log)
 ├── opnsense/      README.md + rsyslog-opnsense.conf + logrotate-opnsense + manager-opnsense-localfile.xml + manager-opnsense-rules.xml + manager-opnsense-health-rules.xml   (no agent: OPNsense sends syslog)
 ├── pve-health/    pve-health.localfile.xml (pve-home agent) + manager-pve-health-rules.xml   (the script, timer and logrotate are in ../proxmox/)
-├── unifi/         README.md + rsyslog-unifi.conf + logrotate-unifi + manager-unifi-localfile.xml + unifi_decoders.xml + unifi_rules.xml + unifi_rules_override.xml   (the controller sends CEF syslog; decoders + rules by ph0tacular/unifi-wazuh, plus our own override rule)
+├── unifi/         README.md + rsyslog-unifi.conf + logrotate-unifi + manager-unifi-localfile.xml + unifi_decoders.xml + unifi_rules.xml + unifi_rules_override.xml + unifi-wifi-names.json.example   (the controller sends CEF syslog, the access points plain syslog; decoders + rules by ph0tacular/unifi-wazuh, plus our own rules)
 ├── manager/       manager-global.snippet.xml (logall_json) + vulnerability-detection.snippet.xml (CVE feed once a day)   (manager-wide, not pipeline-specific)
 ├── integrations/  custom-discord.py + manager-discord-integration.xml + discord-webhooks.json.example
 ├── retention/     ism-delete-30d.json + ism-delete-180d.json + wazuh-log-cleanup.{sh,service,timer}   (manager host)
@@ -419,7 +420,7 @@ Test: from the Vault VM, `curl --noproxy '*' -m 5 http://1.1.1.1` (times out) �
 
 ## UniFi controller (CEF syslog)
 
-The UniFi controller sends its activity log (Settings → CyberSecure → Traffic Logging → SIEM Server) to wazuh-home on **UDP 5140**, its own rsyslog input next to OPNsense's 514. rsyslog keeps only the controller's address and writes `/var/log/unifi/unifi.log`, which the manager tails. Decoding and rules are the community ruleset by ph0tacular, [ph0tacular/unifi-wazuh](https://github.com/ph0tacular/unifi-wazuh), copied unchanged from commit `ba2fbb2` into `unifi/` (each file starts with a link to its upstream file). Our one addition, rule 100950 (a device back online, with how long it was gone), lives in `unifi/unifi_rules_override.xml`, so the upstream copies stay unchanged. `custom-discord.py` posts only the rules in its `UNIFI_ALERTS` to **#unifi** (webhook key `unifi`), all with an @ except a UniFi OS event (console logins not posted); logins, config changes and adoptions stay in the dashboard. Setup, the rule table and the test: [`unifi/README.md`](unifi/README.md).
+The UniFi controller sends its activity log (Settings → CyberSecure → Traffic Logging → SIEM Server) to wazuh-home on **UDP 5140**, its own rsyslog input next to OPNsense's 514. rsyslog writes the controller's lines to `/var/log/unifi/unifi.log`, which the manager tails. Decoding and rules are the community ruleset by ph0tacular, [ph0tacular/unifi-wazuh](https://github.com/ph0tacular/unifi-wazuh), copied unchanged from commit `ba2fbb2` into `unifi/` (each file starts with a link to its upstream file). Our additions, rules 100950 (a device back online, with how long it was gone) and 100951 (new firmware, posted to the UniFi #maintenance), live in `unifi/unifi_rules_override.xml`, so the upstream copies stay unchanged. `custom-discord.py` posts only the rules in its `UNIFI_ALERTS` to **#unifi** (webhook key `unifi`), all with an @ except a UniFi OS event (console logins not posted); logins, config changes and adoptions stay in the dashboard. The access points send to the same port, and only their wrong Wi-Fi passwords are kept, as JSON in `/var/log/unifi/wifi-wrong-password.jsonl` (rules 100961-100962, #unifi at the 3rd attempt). Setup, the rule table and the test: [`unifi/README.md`](unifi/README.md).
 
 ## Agent disconnected (built-in rule 504)
 
@@ -519,6 +520,8 @@ sudo ufw allow 1514/tcp comment 'Wazuh agents'
 sudo ufw allow 1515/tcp comment 'Wazuh agent enrollment'
 sudo ufw allow from <opnsense-ip> to any port 514 proto udp comment 'OPNsense syslog'
 sudo ufw allow from <unifi-controller-ip> to any port 5140 proto udp comment 'UniFi syslog'
+sudo ufw allow from <ap1-ip> to any port 5140 proto udp comment 'UniFi AP syslog'
+sudo ufw allow from <ap2-ip> to any port 5140 proto udp comment 'UniFi AP syslog'
 sudo ufw --force enable
 ```
 
@@ -526,8 +529,8 @@ Checks: `sudo ufw status verbose`; `curl -sk -o /dev/null -w '%{http_code}\n' ht
 gives `401` (API up locally); `sudo /var/ossec/bin/agent_control -l` shows
 every agent `Active`; `sudo journalctl -k --since "-5min" | grep 'UFW BLOCK'`
 shows nothing legitimate. `<opnsense-ip>` is OPNsense's address on this host's
-network, the same one `rsyslog-opnsense.conf` accepts; `<unifi-controller-ip>`
-is the one `unifi/rsyslog-unifi.conf` accepts.
+network, the same one `rsyslog-opnsense.conf` accepts; `<unifi-controller-ip>`,
+`<ap1-ip>` and `<ap2-ip>` are the ones `unifi/rsyslog-unifi.conf` accepts.
 
 ### Agent enrolment password
 

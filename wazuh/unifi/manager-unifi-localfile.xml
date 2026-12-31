@@ -1,20 +1,27 @@
 <!--
-  wazuh-home (manager): read the UniFi controller's activity log that
-  rsyslog writes (rsyslog-unifi.conf).
+  wazuh-home (manager): read the UniFi controller's activity log and the
+  access points' wrong Wi-Fi passwords, both written by rsyslog
+  (rsyslog-unifi.conf).
 
   Append to /var/ossec/etc/ossec.conf on the manager, then restart:
       sudo /var/ossec/bin/wazuh-analysisd -t
       sudo systemctl restart wazuh-manager
-      sudo grep unifi.log /var/ossec/logs/ossec.log | tail -2
+      sudo grep /var/log/unifi/ /var/ossec/logs/ossec.log | tail -2
       # expect: Analyzing file: '/var/log/unifi/unifi.log'
+      #         Analyzing file: '/var/log/unifi/wifi-wrong-password.jsonl'
 
-  The lines keep the classic syslog header (program CEF), so the unifi
+  The controller's lines keep the classic syslog header (program CEF), so the unifi
   decoders (unifi_decoders.xml here) parse them (see README.md here). They arrive as agent
-  000 (wazuh-home).
+  000 (wazuh-home). The wrong passwords are plain JSON, no decoder needed.
 -->
 <ossec_config>
   <localfile>
     <log_format>syslog</log_format>
     <location>/var/log/unifi/unifi.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/unifi/wifi-wrong-password.jsonl</location>
   </localfile>
 </ossec_config>

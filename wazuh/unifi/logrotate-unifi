@@ -1,13 +1,16 @@
 # wazuh-home: /etc/logrotate.d/unifi
-# The UniFi controller's activity log written by rsyslog-unifi.conf. Wazuh
-# keeps its own copy in the archive, so a week here is plenty.
-/var/log/unifi/unifi.log {
+# The UniFi controller's activity log and the wrong Wi-Fi passwords from the
+# access points, both written by rsyslog-unifi.conf. Wazuh keeps its own copy
+# in the archive, so a week here is plenty.
+/var/log/unifi/unifi.log
+/var/log/unifi/wifi-wrong-password.jsonl {
     daily
     rotate 7
     compress
     delaycompress
     missingok
     notifempty
+    sharedscripts
     postrotate
         /usr/lib/rsyslog/rsyslog-rotate
     endscript
