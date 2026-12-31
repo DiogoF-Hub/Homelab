@@ -123,7 +123,7 @@ exit
 
 CrowdSec bans are enforced at **two layers**, both fed by the single home CrowdSec engine:
 
-1. **In-stack at BunkerWeb** (always on): the built-in CrowdSec plugin (`USE_CROWDSEC: yes`, `CROWDSEC_API: http://crowdsec:8080`, `CROWDSEC_MODE: live`, `CROWDSEC_CACHE_EXPIRATION: 60`) asks LAPI about each client IP on demand (verdict cached 60s) and returns `403 Forbidden` at the nginx level for any matching IP, before the request reaches Vaultwarden. This is the inline / application-layer bouncer.
+1. **In-stack at BunkerWeb** (always on): the built-in CrowdSec plugin (`USE_CROWDSEC: yes`, `CROWDSEC_API: http://10.89.1.60:8080`, `CROWDSEC_MODE: live`, `CROWDSEC_CACHE_EXPIRATION: 60`) asks LAPI about each client IP on demand (verdict cached 60s) and returns `403 Forbidden` at the nginx level for any matching IP, before the request reaches Vaultwarden. This is the inline / application-layer bouncer.
 
 2. **At the edge VPS** (when the `public-dns01` + VPS topology is in use): `crowdsec-firewall-bouncer-nftables` on the VPS polls the same LAPI over the WG tunnel every 10s (auto-registered as `VPS_FW_BOUNCER` via the `BOUNCER_KEY_VPS_FW_BOUNCER` env var on the home crowdsec service in [`docker-compose.public-dns01.yml`](../docker-compose.public-dns01.yml), keyed off `CROWDSEC_VPS_BOUNCER_KEY` in `.env`). It programs nftables drop rules on the VPS, so banned IPs get dropped at the network edge before crossing the WG tunnel into home at all. Configured with `set-only: false` so the drop applies on every destination port, not just 80/443. Full install + config: [`vps/README.md` § "CrowdSec bouncer (block banned IPs at the VPS edge)"](../../vps/README.md).
 
@@ -138,8 +138,8 @@ This whole stack replaces the previous Cloudflare Workers bouncer (which enforce
 ```
 admin workstation ──HTTPS :7001──▶ BunkerWeb's nginx (crowdsec-web-ui.conf, /ui-tls cert)
                                      └──HTTP, security network──▶ crowdsec-web-ui 10.89.1.50:3000
-                                                                    ├──▶ crowdsec:8080 (LAPI, watcher login)
-                                                                    └──▶ crowdsec:6060 (Prometheus metrics)
+                                                                    ├──▶ crowdsec 10.89.1.60:8080 (LAPI, watcher login)
+                                                                    └──▶ crowdsec 10.89.1.60:6060 (Prometheus metrics)
 ```
 
 **Where and how it's reached**
@@ -147,6 +147,7 @@ admin workstation ──HTTPS :7001──▶ BunkerWeb's nginx (crowdsec-web-ui.
 * A `crowdsec-web-ui` service in all three compose files, on the `security` network only, with the fixed address `10.89.1.50`. It publishes no host port.
 * `https://vaultwarden-home:7001`, served by a plain nginx `server` block in [`bunkerweb/custom-configs/http/crowdsec-web-ui.conf`](../bunkerweb/custom-configs/http/crowdsec-web-ui.conf) with the same internal-CA cert as the 7000 UI. `bunkerweb` publishes `7001:7001`.
 * Not a BunkerWeb service on 443: that listener only takes PROXY-protocol connections from the edge VPS, so a vhost there would be reachable from the internet and never from the LAN. 7001 is in no VPS_TUNNEL rule, and OPNsense lets only the admin device in (see [Admin Web UI access](infrastructure.md#admin-web-ui-access-ports-7000-7001-and-7002)).
+* CrowdSec has a fixed address too (`10.89.1.60`), and the bouncer and the web UI use it instead of the name. While the containers get recreated, podman doesn't know the name for a moment and asks the Pi-hole on dmz-gw, which blocks it and pings #dns-block.
 * The server block proxies to the **IP**, not the container name. nginx resolves names once at startup and refuses to start if one doesn't resolve, so a stopped Web UI would otherwise take nginx, and the vault, down with it. With the IP, a stopped Web UI is just a 502 on 7001.
 * Same nginx as the vault: a syntax error in that file stops nginx from loading. Check the vault still answers after any change to it.
 * Own log files, `/srv/bw-logs/crowdsec-ui-access.log` and `crowdsec-ui-error.log`, so the UI's API polling stays out of the `access.log` / `error.log` that CrowdSec parses. Rotated with the rest of `/srv/bw-logs/*.log` by BunkerWeb's own logrotate (see [Log Rotation](logging.md#-log-rotation)).
@@ -165,7 +166,7 @@ admin workstation ──HTTPS :7001──▶ BunkerWeb's nginx (crowdsec-web-ui.
 
 * 30 days of history (`CONFIG_CROWDSEC_SYNC_LOOKBACK`). CrowdSec flushes its own alerts after 7 days by default, so days 8-30 only exist in the UI's cache.
 * Only local alerts and bans: the default feed leaves out the community blocklist (CAPI) and subscribed lists. Those are ~115k IPs that would bury the handful of local bans and load the CrowdSec container on every sync; they keep being enforced either way.
-* Metrics page from `http://crowdsec:6060/metrics` (`level: full`, set in `config.yaml.local`). 6060 isn't host-published, so it's reachable on the `security` network only.
+* Metrics page from `http://10.89.1.60:6060/metrics` (`level: full`, set in `config.yaml.local`). 6060 isn't host-published, so it's reachable on the `security` network only.
 * `Europe/Luxembourg` (`TZ`), 24h clock, `dd/mm/yyyy`.
 
 **Off on purpose**

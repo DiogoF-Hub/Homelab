@@ -309,7 +309,10 @@ services:
 
       # CrowdSec bouncer
       USE_CROWDSEC: "yes"
-      CROWDSEC_API: "http://crowdsec:8080"
+      # By address, not by name: while the containers get recreated, podman
+      # doesn't know the name for a moment and asks the Pi-hole on dmz-gw,
+      # which blocks it and pings #dns-block.
+      CROWDSEC_API: "http://10.89.1.60:8080"
       CROWDSEC_API_KEY: "${CROWDSEC_BOUNCER_KEY}"
       # live, not stream: each client IP is looked up in LAPI on demand
       # and the verdict cached CROWDSEC_CACHE_EXPIRATION seconds. In stream mode the
@@ -418,7 +421,7 @@ services:
       # If you're running this flavor with TRUE direct exposure (no upstream
       # VPS bouncer), this port mapping is pointless and you can comment it
       # out. BunkerWeb's bouncer plugin reaches CrowdSec via the internal
-      # Podman `security` network as `http://crowdsec:8080` regardless of
+      # Podman `security` network as `http://10.89.1.60:8080` regardless of
       # this host mapping.
       - "8080:8080/tcp"
     environment:
@@ -487,7 +490,11 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
-    networks: [security]
+    networks:
+      security:
+        # Fixed, because the bouncer and the web UI reach it by address (see
+        # CROWDSEC_API). High in the /24, like the web UI's .50.
+        ipv4_address: 10.89.1.60
 
   crowdsec-web-ui:
     # Dashboard for CrowdSec: alerts, decisions (manual bans / unbans),
@@ -521,12 +528,12 @@ services:
       # (lives in the crowdsec-db volume; docs/crowdsec.md § CrowdSec Web UI).
       CONFIG_INSTANCE_ID: "vault"
       CONFIG_INSTANCE_NAME: "Vault VM"
-      CONFIG_INSTANCE_LAPI_URL: "http://crowdsec:8080"
+      CONFIG_INSTANCE_LAPI_URL: "http://10.89.1.60:8080"
       CONFIG_INSTANCE_LAPI_AUTH_USERNAME: "crowdsec-web-ui"
       CONFIG_INSTANCE_LAPI_AUTH_PASSWORD: "${CROWDSEC_WEBUI_PASSWORD}"
       # Metrics page. 6060 is only reachable on the security network
       # (crowdsec/config.yaml.local), never host-published.
-      CONFIG_INSTANCE_METRICS_URL: "http://crowdsec:6060/metrics"
+      CONFIG_INSTANCE_METRICS_URL: "http://10.89.1.60:6060/metrics"
       # 30 days of history. CrowdSec flushes its own alerts after 7 days by
       # default (db_config.flush.max_age), so the Web UI's own copy is the
       # only place days 8-30 are kept.
