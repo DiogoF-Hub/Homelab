@@ -57,12 +57,10 @@ services:
     deploy:
       resources:
         limits:
-          # 512M (was 384M) for headroom now that the bundled Web UI is
-          # exposed. The UI shares this container's budget with nginx +
-          # scheduler + redis; idle the whole lot sits ~240M, but active UI
-          # use can spike and an OOM here would take nginx (the proxy) down
-          # with it. +128M is cheap insurance on a 4G+ VM.
-          memory: 512M
+          # nginx, the scheduler, redis and the web UI share this budget, and
+          # an OOM here would take the proxy (so the vault) down. 512M was
+          # too tight, it got fully used. It's only a limit, not a reservation.
+          memory: 1G
           cpus: "0.75"
     # Public traffic (80/443) comes through Cloudflare Tunnel, so no host
     # ports for it. The admin Web UI is the one exception: host-published for
@@ -616,14 +614,17 @@ services:
       # - LOGIN_RATELIMIT_*  : master-password attempts (3 reqs / 60s, strict;
       #                        VW default is 10/60s, tightened so an attacker
       #                        burns through CrowdSec's bf scenario faster)
-      # - RATELIMIT_*        : general API (100 reqs / 60s, generous, prevents
-      #                        accidental DoS without throttling normal use)
+      # - UNAUTHENTICATED_RATELIMIT_* : what works without being logged in,
+      #                        like the step before the password, password
+      #                        hints and "log in with device" (20 per IP, then
+      #                        1 more every 60s; VW default is 50). Sync, saving
+      #                        and token refresh don't count.
       ADMIN_RATELIMIT_MAX_BURST: "10"
       ADMIN_RATELIMIT_SECONDS: "300"
       LOGIN_RATELIMIT_MAX_BURST: "3"
       LOGIN_RATELIMIT_SECONDS: "60"
-      RATELIMIT_MAX_BURST: "100"
-      RATELIMIT_SECONDS: "60"
+      UNAUTHENTICATED_RATELIMIT_MAX_BURST: "20"
+      UNAUTHENTICATED_RATELIMIT_SECONDS: "60"
 
       # Icons: use Bitwarden's central icon service instead of fetching directly
       # from each saved login's website. Keeps outbound allowlist to a single

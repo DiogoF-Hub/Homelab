@@ -28,9 +28,9 @@ ADMIN_RATELIMIT_SECONDS=300
 LOGIN_RATELIMIT_MAX_BURST=3
 LOGIN_RATELIMIT_SECONDS=60
 
-# Generous, general API
-RATELIMIT_MAX_BURST=100
-RATELIMIT_SECONDS=60
+# Tightened from VW default (50/60s), everything that works without being logged in
+UNAUTHENTICATED_RATELIMIT_MAX_BURST=20
+UNAUTHENTICATED_RATELIMIT_SECONDS=60
 ```
 
 This stack-orders the throttles from cheapest to most-targeted. CrowdSec then evaluates the resulting log lines against scenarios with longer-window logic and issues real bans on top of these per-request throttles.
