@@ -550,6 +550,14 @@ sudo systemctl restart wazuh-manager
 sudo grep -i 'authd.pass' /var/ossec/logs/ossec.log | tail -1   # "Using password specified on file: etc/authd.pass"
 ```
 
+The `<ciphers>` line in the same `<auth>` block has `!kRSA` since
+2026-12-31, so an enrolment never uses static-RSA key exchange. New installs
+have it since 4.14.12, an upgrade keeps the old line:
+
+```
+<ciphers>HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:!kRSA:@STRENGTH</ciphers>
+```
+
 Agents already enrolled keep working: the password is only checked
 at enrolment, after that an agent uses its key over 1514. A new agent
 (or one whose key was removed on the manager) enrols with the password:
