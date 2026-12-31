@@ -25,8 +25,8 @@ WIRED SOURCES (the main ones; main() has them all):
              (100301-100303, whatever the score, muted per rule set for
              6 h). A named attack posts nothing.
   - dns    : Pi-hole FTL events from the Vault VM (manager-rules.xml).
-             Pings on blocked=true EXCEPT status=blocked-external-null-reply
-             (upstream NULL-reply noise), matching the dashboard filter.
+             Pings only on status=blocked-regex, a domain that isn't on the
+             allowlist.
   - squid  : Squid access log on dmz-gw (Wazuh built-in squid
              decoder). Pings on action=TCP_DENIED, an egress-allowlist
              denial from the locked-down Vault VM.

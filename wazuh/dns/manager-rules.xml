@@ -21,10 +21,11 @@
       cached / etc, blocked=false in the sidecar's JSON).
     - 100252 (level 6): Pi-hole's OWN allowlist policy denied the
       query: gravity (1), regex (4), exact deny (5), CNAME variants
-      (9 / 10 / 11 / 20), special domain (18). This is the real "your
+      (9 / 10 / 11), special domain (16), or its own database was
+      busy (15). This is the real "your
       allowlist hit something unexpected" signal.
     - 100253 (level 4): upstream resolver returned a non-answer
-      (NULL / NXDOMAIN / NODATA): codes 6, 7, 8, 15, 16, 17. NOT a
+      (NULL / NXDOMAIN / NODATA / EDE 15): codes 6, 7, 8, 18. NOT a
       Pi-hole policy hit. Most commonly this is upstream filtering
       (Cloudflare Family flagging a domain) OR a domain that legit-
       imately has no A record (e.g. cfd-features.argotunnel.com
@@ -48,13 +49,11 @@
       11 blocked-deny-cname                      → 100252
       12 retried                                 → 100251
       13 retried-ignored                         → 100251
-      14 forwarded-dnssec-bogus                  → 100251
-      15 blocked-external-ip-null                → 100253
-      16 blocked-external-nxdomain               → 100253
-      17 blocked-external-null-reply             → 100253
-      18 blocked-special-domain                  → 100252
-      19 cached-stale                            → 100251
-      20 blocked-deny-exact-cname                → 100252
+      14 in-progress                             → 100251
+      15 blocked-db-busy                         → 100252
+      16 blocked-special-domain                  → 100252
+      17 cached-stale                            → 100251
+      18 blocked-upstream-ede15                  → 100253
 
   Note on regex matching:
   Wazuh's <field name="X">value</field> match treats the value as a
@@ -81,7 +80,7 @@
   </rule>
 
   <!-- Resolved query: the Vault VM got a real DNS answer
-       (forwarded / cached / etc; status codes 0, 2, 3, 12, 13, 14, 19).
+       (forwarded / cached / etc; status codes 0, 2, 3, 12, 13, 14, 17).
        blocked=false in the JSON. -->
   <rule id="100251" level="3">
     <if_sid>100250</if_sid>
@@ -96,18 +95,18 @@
   <rule id="100252" level="6">
     <if_sid>100250</if_sid>
     <srcip>192.168.50.3</srcip>
-    <field name="status_code" type="pcre2">^(1|4|5|9|10|11|18|20)$</field>
+    <field name="status_code" type="pcre2">^(1|4|5|9|10|11|15|16)$</field>
     <description>Vault VM DNS BLOCKED by Pi-hole policy: $(query) [$(status)]</description>
   </rule>
 
   <!-- Upstream resolver returned a non-answer (NULL / NXDOMAIN /
-       NODATA; status codes 6, 7, 8, 15, 16, 17). NOT a Pi-hole
+       NODATA / EDE 15; status codes 6, 7, 8, 18). NOT a Pi-hole
        policy hit; this is upstream filtering (Cloudflare Family) or
        a domain that legitimately has no A record. Lower priority. -->
   <rule id="100253" level="4">
     <if_sid>100250</if_sid>
     <srcip>192.168.50.3</srcip>
-    <field name="status_code" type="pcre2">^(6|7|8|15|16|17)$</field>
+    <field name="status_code" type="pcre2">^(6|7|8|18)$</field>
     <description>Vault VM DNS no-answer (upstream): $(query) [$(status)]</description>
   </rule>
 

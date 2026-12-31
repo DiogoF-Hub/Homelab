@@ -129,7 +129,7 @@ The encrypted upstream is unchanged: Pi-hole forwards to Quad9 over DoH via its 
 
 Pi-hole's dnsmasq text log (`/var/log/pihole/pihole.log`) emits four-plus different syntactic patterns for "this query was blocked" depending on the source: `gravity blocked` (adlist), `exactly denied` (manual), `regex denied`, `blocked upstream with NULL address`, `reply X is blocked due to upstream response (answer)` followed by `<not set> X is 0.0.0.0`. Pi-hole versions reword these and add new flavors over time. Building a Wazuh decoder regex that catches every variant and stays correct across upgrades was whack-a-mole.
 
-The FTL SQLite DB at `/etc/pihole/pihole-FTL.db` (host bind mount on dmz-gw: `/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db`) has a normalized **status** integer column that knows authoritatively what happened, regardless of how the dnsmasq text log phrased it. The sidecar reads it directly and emits one merged JSON event per query, with the block source as a stable enum (`blocked-gravity`, `blocked-deny-exact`, `blocked-upstream-null`, `blocked-external-null-reply`, ...) plus a single boolean `blocked` field for dashboard filtering.
+The FTL SQLite DB at `/etc/pihole/pihole-FTL.db` (host bind mount on dmz-gw: `/home/poduser/dmzgw/pihole/etc-pihole/pihole-FTL.db`) has a normalized **status** integer column that knows authoritatively what happened, regardless of how the dnsmasq text log phrased it. The sidecar reads it directly and emits one merged JSON event per query, with the block source as a stable enum (`blocked-gravity`, `blocked-deny-exact`, `blocked-upstream-null`, ...) plus a single boolean `blocked` field for dashboard filtering.
 
 ### Architecture
 

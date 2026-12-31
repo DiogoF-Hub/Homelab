@@ -136,23 +136,23 @@ location path or other fragile signals. Keep stable; rules match on it.
 # never gets lost; we just see the raw code in the dashboard.
 # ---------------------------------------------------------------------
 
+# Record types. FTL has its own numbers, they are NOT the DNS type numbers
+# (2 is AAAA here, not NS). Source: enum query_type in FTL's enums.h.
+# Any other type is stored as its DNS number + 100, see qtype_label().
 QTYPE_LABELS = {
-    1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 7: "MB", 10: "NULL",
-    12: "PTR", 15: "MX", 16: "TXT", 17: "RP", 18: "AFSDB", 24: "SIG",
-    25: "KEY", 28: "AAAA", 29: "LOC", 33: "SRV", 35: "NAPTR",
-    36: "KX", 37: "CERT", 39: "DNAME", 41: "OPT", 43: "DS",
-    44: "SSHFP", 46: "RRSIG", 47: "NSEC", 48: "DNSKEY", 50: "NSEC3",
-    51: "NSEC3PARAM", 52: "TLSA", 53: "SMIMEA", 55: "HIP", 59: "CDS",
-    60: "CDNSKEY", 61: "OPENPGPKEY", 62: "CSYNC", 63: "ZONEMD",
-    64: "SVCB", 65: "HTTPS", 99: "SPF", 105: "L32", 106: "L64",
-    107: "LP", 108: "EUI48", 109: "EUI64", 249: "TKEY", 250: "TSIG",
-    251: "IXFR", 252: "AXFR", 256: "URI", 257: "CAA",
+    1: "A", 2: "AAAA", 3: "ANY", 4: "SRV", 5: "SOA", 6: "PTR", 7: "TXT",
+    8: "NAPTR", 9: "MX", 10: "DS", 11: "RRSIG", 12: "DNSKEY", 13: "NS",
+    14: "OTHER", 15: "SVCB", 16: "HTTPS",
 }
 
-# FTL status codes -> labels. Source: Pi-hole 6 FTL enums (enum.h /
-# enums.h in the FTL source). Confirmed against probe data on the
-# reference Pi-hole 6 instance: codes 5 (denied exact), 7 (upstream
-# NULL), 17 (externally-blocked NULL reply) all observed.
+def qtype_label(n):
+    if n in QTYPE_LABELS:
+        return QTYPE_LABELS[n]
+    return f"TYPE{n - 100}" if n > 100 else f"type-{n}"
+
+# FTL status codes -> labels. Source: enum query_status in FTL's enums.h.
+# The Wazuh rules 100252 / 100253 match on these numbers, so a change here
+# goes into wazuh/dns/manager-rules.xml too.
 STATUS_LABELS = {
     0:  "unknown",
     1:  "blocked-gravity",
@@ -168,19 +168,17 @@ STATUS_LABELS = {
     11: "blocked-deny-cname",
     12: "retried",
     13: "retried-ignored",
-    14: "forwarded-dnssec-bogus",
-    15: "blocked-external-ip-null",
-    16: "blocked-external-nxdomain",
-    17: "blocked-external-null-reply",
-    18: "blocked-special-domain",
-    19: "cached-stale",
-    20: "blocked-deny-exact-cname",
+    14: "in-progress",
+    15: "blocked-db-busy",
+    16: "blocked-special-domain",
+    17: "cached-stale",
+    18: "blocked-upstream-ede15",
 }
 
 # Status codes that mean the query did NOT resolve to a real answer.
 # Used to set a single boolean `blocked` field per event so dashboard
 # filtering doesn't have to enumerate all the block flavors.
-BLOCKED_STATUSES = {1, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 20}
+BLOCKED_STATUSES = {1, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 18}
 
 # ---------------------------------------------------------------------
 # State helpers
@@ -287,7 +285,7 @@ def format_event(row):
         "ts":           ts.isoformat(timespec="seconds"),
         "pi_id":        row["id"],
         "srcip":        row["client"],
-        "qtype":        QTYPE_LABELS.get(qtype_n, f"type-{qtype_n}"),
+        "qtype":        qtype_label(qtype_n),
         "qtype_code":   qtype_n,
         "query":        row["domain"],
         "status":       STATUS_LABELS.get(status_n, f"status-{status_n}"),
