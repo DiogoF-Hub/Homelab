@@ -29,6 +29,7 @@ The compose file enforces a tight access policy and a hardened icon-fetch path:
 | `SIGNUPS_ALLOWED` | `false` | Prevents unauthorized account creation. |
 | `INVITATIONS_ALLOWED` | `false` | Disables user-to-user invites. |
 | `SENDS_ALLOWED` | `false` | Disables the file/note-sharing feature. Reduces attack surface; not needed in this setup. |
+| `USER_ATTACHMENT_LIMIT`, `ORG_ATTACHMENT_LIMIT` | `0` | No attachments. Vaultwarden refuses before the upload with a clear message; without it only the WAF did, and its 403 logged the app out and got the home IP banned. |
 | `PASSWORD_HINTS_ALLOWED` | `false` | Disables the "forgot master password hint" flow. The hint itself leaks information about master-password patterns to anyone who knows the email. |
 | `EMERGENCY_ACCESS_ALLOWED` | `false` | Disables the "emergency access contacts" feature. The delayed-takeover flow is an attack path if a contact account is ever compromised or configured by mistake. |
 | `REQUIRE_DEVICE_EMAIL` | `true` | First login from a new device fingerprint sends an *informational* email (not a code-entry verification, that's `_enable_email_2fa`, opt-in per-user). With this `true`, the login *fails* if SMTP delivery fails, useful as an alarm + hard gate against silent unknown-device logins. Existing devices keep working regardless. |

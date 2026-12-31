@@ -583,6 +583,11 @@ services:
       SIGNUPS_ALLOWED: "false"
       INVITATIONS_ALLOWED: "false"
       SENDS_ALLOWED: "false"
+      # No attachments (0 = off). The WAF blocks the upload anyway, but its 403
+      # logs the app out and CrowdSec bans the home IP. With this Vaultwarden
+      # says no before the upload, and the app shows "Attachments are disabled".
+      USER_ATTACHMENT_LIMIT: "0"
+      ORG_ATTACHMENT_LIMIT: "0"
       # Block "forgot my master password hint" flow. The hint itself leaks
       # information about master-password patterns to anyone who knows the email.
       PASSWORD_HINTS_ALLOWED: "false"

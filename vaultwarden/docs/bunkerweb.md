@@ -183,7 +183,7 @@ Where the rest of the request is free text (login, live sync, new organization),
 
 Each needs exactly one argument with that name, otherwise a clean decoy could hide a dirty twin.
 
-**Blocked on purpose:** attachment uploads (off here, the stub for 920120 / 920121 is in the file), sign-ups (off too) and account names that look like an attack (`../home`, `R&D <team>`).
+**Blocked on purpose:** attachment uploads (off in Vaultwarden too, `USER_ATTACHMENT_LIMIT: "0"`, so the apps say so before uploading; the stub for 920120 / 920121 is in the file), sign-ups (off too) and account names that look like an attack (`../home`, `R&D <team>`).
 
 The exclusions this replaced (`100014`, `100031`, `100050`, `100051`, `100065`, `100068`, `100069`, `100070`) are still in the file, commented out in their own section.
 
