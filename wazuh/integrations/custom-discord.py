@@ -691,23 +691,31 @@ RELEASE_NOTES = {
     "dnsproxy":        "https://github.com/AdguardTeam/dnsproxy/releases",
 }
 
-# Release pages of the Vault VM's pinned tools, linked from the "Tool update
-# available" field like the image release notes above: age and minisign to
-# the exact new version, wazuh-agent to the release list (its apt version,
-# e.g. 4.14.12-1, isn't the tag name).
+# Release page of the exact new version, linked from the "Tool update
+# available" field like the image release notes above: the Vault VM's pinned
+# tools, and the held Wazuh packages of every host.
+WAZUH_RELEASE = "https://github.com/wazuh/wazuh/releases/tag/v{v}"
 TOOL_RELEASES = {
-    "age":         "https://github.com/FiloSottile/age/releases/tag/{v}",
-    "minisign":    "https://github.com/jedisct1/minisign/releases/tag/{v}",
-    "wazuh-agent": "https://github.com/wazuh/wazuh/releases",
+    "age":             "https://github.com/FiloSottile/age/releases/tag/{v}",
+    "minisign":        "https://github.com/jedisct1/minisign/releases/tag/{v}",
+    "wazuh-agent":     WAZUH_RELEASE,
+    "wazuh-manager":   WAZUH_RELEASE,
+    "wazuh-indexer":   WAZUH_RELEASE,
+    "wazuh-dashboard": WAZUH_RELEASE,
 }
 
-def _tool_update_line(tool, version, note=""):
-    """One 'Tool update available' line: 'tool → version (release notes)'.
-    The version comes from GitHub's tag_name; only characters a tag can
-    hold go into the link."""
+def _tool_update_line(tool, version):
+    """One 'Tool update available' line: 'tool → version (release notes)',
+    without the link for a package that isn't in TOOL_RELEASES. Only
+    characters a tag can hold go into the link; Wazuh's version is the apt
+    one (4.14.12-1), its tag has no -1."""
+    line = f"{tool} → {version}"
+    if tool == "wazuh-agent":
+        line += " (manager first, then all agents)"
     tag = re.sub(r"[^A-Za-z0-9._-]", "", version)
-    line = f"{tool} → {version}{note}"
-    if tag:
+    if tool.startswith("wazuh-"):
+        tag = tag.split("-", 1)[0]
+    if tag and tool in TOOL_RELEASES:
         line += f" ([release notes]({TOOL_RELEASES[tool].format(v=tag)}))"
     return line
 
@@ -804,8 +812,7 @@ def format_maintenance(alert):
     if data.get("minisign_update"):
         upd.append(_tool_update_line("minisign", data["minisign_update"]))
     if data.get("wazuh_agent_update"):
-        upd.append(_tool_update_line("wazuh-agent", data["wazuh_agent_update"],
-                                     " (manager first, then all agents)"))
+        upd.append(_tool_update_line("wazuh-agent", data["wazuh_agent_update"]))
     if upd:
         fields.append({"name": "🔧 Tool update available", "value": "\n".join(upd)[:1024], "inline": False})
 
@@ -926,12 +933,14 @@ def format_host_maintenance(alert):
             fields.append({"name": f"APT upgraded ({data.get('apt_count', '0')})",
                            "value": _maint_cap_list(data.get("apt_upgraded", "")), "inline": False})
 
-    held = data.get("held_updates", "")
+    # Held packages with a newer version, "name → version" each, in the same
+    # look as the Vault VM's report
+    held = [h.split(" → ", 1) for h in data.get("held_updates", "").split(",") if " → " in h]
     if held:
-        value = ", ".join(held.split(","))
-        if "wazuh" in held:
-            value += "\nUpgrade by hand with wazuh/UPGRADE.md: manager first, then the agents."
-        fields.append({"name": "🔧 Held packages with an update", "value": value[:1024], "inline": False})
+        upd = [_tool_update_line(name.strip(), version.strip()) for name, version in held]
+        if role == "wazuh":
+            upd.append("How to: wazuh/UPGRADE.md")
+        fields.append({"name": "🔧 Tool update available", "value": "\n".join(upd)[:1024], "inline": False})
 
     # packages apt-listbugs holds back over an open critical/grave Debian
     # bug (every host but pve); its daily timer releases them once the bug

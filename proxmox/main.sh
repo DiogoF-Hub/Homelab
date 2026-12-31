@@ -190,7 +190,7 @@ if apt-get update; then
     # 1. Held packages (wazuh-agent) are left out of the waiting list: the
     #    GUI upgrade skips them too, so listing them as "waiting" would be
     #    wrong. They go into held_updates instead, like on the other hosts,
-    #    and the report shows them under "Held packages with an update".
+    #    and the report shows them under "Tool update available".
     #    HELD_LIST is the held names, space-separated, for awk below.
     mapfile -t HELD < <(apt-mark showhold 2>/dev/null)
     HELD_LIST="${HELD[*]}"
