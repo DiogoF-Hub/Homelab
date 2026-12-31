@@ -126,7 +126,7 @@ Three custom configs in `bunkerweb/custom-configs/` carry the CRS tuning:
 | File | Type / scope | Purpose |
 |------|--------------|---------|
 | `modsec-crs/paranoia.conf` | modsec-crs | Sets CRS's `tx.detection_paranoia_level` and `tx.blocking_paranoia_level`. Detection and blocking both at **PL2** since 2026-11-20 (see [Paranoia levels](#paranoia-levels-detection-pl2-blocking-pl2) for how the flip was gated and how to roll back). |
-| `modsec-crs/exclusions-before-crs.conf` | modsec-crs (phase 1) | **Preferred location** for request-side exclusions (rule IDs <950). Sets `tx.allowed_methods` to include PUT/PATCH/DELETE; a layered fallback at the ModSec layer. The actual upstream method gate is BunkerWeb's own `ALLOWED_METHODS` env-var (set in compose); this exclusion ensures that once `MODSECURITY_SEC_RULE_ENGINE` flips from `DetectionOnly` to `On`, CRS rule 911100 doesn't re-introduce a block on Vaultwarden's PUT/PATCH/DELETE traffic. |
+| `modsec-crs/exclusions-before-crs.conf` | modsec-crs (phase 1) | **Preferred location** for request-side exclusions (rule IDs <950). Also the limit on values per request and the four routes whose body isn't read, see [Size and number of values](#size-and-number-of-values). |
 | `modsec/exclusions-after-crs.conf` | modsec (phase 3) | Response-side exclusions (rule IDs 95x / 98x). Files ship with commented templates for the common Vaultwarden false positives, uncomment them only after the matching rule actually fires in `modsec_audit.log`. |
 
 ### Tuning workflow
@@ -163,17 +163,18 @@ Bitwarden encrypts everything before sending it (`2.<iv>|<ciphertext>|<mac>`, al
 
 So since 2026-12-31 the exclusion looks at the **values**, not at the rule (`100080`-`100082` in `exclusions-before-crs.conf`):
 
-1. On `/api/` and `/identity/accounts/`, every value in the body and the query string is compared with a short list of harmless shapes: encrypted string, short word / UUID / number, password hash, public key, date, mail address, phone push token, JWT.
+1. On `/api/` and `/identity/accounts/`, every value in the body and the query string is compared with a short list of harmless shapes: encrypted string, short word / UUID / number, password hash, public key, date, mail address, phone push token, JWT, and the entry format of newer accounts (V2): a JSON with exactly the fields `format_version`, `wrapped_cek` and `envelope`, only base64 in them.
 2. All of them match: the SQLi, RCE, XSS and LFI rules are skipped for the values of this request.
 3. A single one doesn't: the whole request is checked in full.
 
-None of the shapes can hold a quote, space, bracket, `;`, `<`, `>` or `$`, so none can carry an attack. Field names, headers, cookies and the path are always checked. **Don't add a shape that allows one of those characters.**
+Apart from that fixed JSON, none of the shapes can hold a quote, space, bracket, `;`, `<`, `>` or `$`. Field names, headers, cookies and the path are always checked. **Don't add a shape that allows one of those characters,** and always use `\A` and `\z`: `^` and `$` also match at a line break inside the value.
 
 Where the rest of the request is free text (login, live sync, new organization), the same idea works on single fields:
 
 | ID | Field | Shape |
 |---|---|---|
 | `100083` | `twoFactorToken` at login | the JSON answer of a security key / passkey. Without it that login never works, and CrowdSec bans the user |
+| `100095` | `deviceResponse` at login | the same JSON, for a login with only a passkey |
 | `100084` | `refresh_token` at login | JWT, or an opaque string of 64+ characters |
 | `100085` | `password` at login | the master password hash |
 | `100086` | `access_token` on `/notifications/hub` | JWT |
@@ -185,6 +186,13 @@ Each needs exactly one argument with that name, otherwise a clean decoy could hi
 **Blocked on purpose:** attachment uploads (off here, the stub for 920120 / 920121 is in the file), sign-ups (off too) and account names that look like an attack (`../home`, `R&D <team>`).
 
 The exclusions this replaced (`100014`, `100031`, `100050`, `100051`, `100065`, `100068`, `100069`, `100070`) are still in the file, commented out in their own section.
+
+### Size and number of values
+
+CRS runs every rule on every single value, about 1 ms each, and the nginx worker is blocked meanwhile. Two limits follow from that:
+
+* **At most 1,000 values per request** (`SecArgumentsLimit` + `100094`): more is refused with 400 (JSON) or 413. Without it, three requests of 117 KB, no login needed, took the vault offline for minutes. The biggest normal action, moving 500 entries, has about 520.
+* **128 KB per request** is BunkerWeb's default (`MODSECURITY_REQ_BODY_NO_FILES_LIMIT`), about 100 entries. Importing, moving many entries and changing the encryption key send more, so `100093` switches the body check off for exactly those four routes (`/api/ciphers/import`, `import-organization`, `share` and `/api/accounts/key-management/rotate-user-account-keys`). All of them need a login. Without the body, CRS's phase 2 is skipped too, so this only applies when the address has no parameters except `organizationId`. Don't raise the limit instead, 2,000 entries would keep the WAF busy for over a minute.
 
 ### Known exclusions list
 
@@ -200,7 +208,7 @@ Every rule below is **actively excluded** today. Sorted by rule ID. All of them 
 | 931100 / 931130 | 2 (request args) | `/icons/change-password-uri?uri=<url>` takes a URL as a lookup **key**. 931130 (off-domain reference) and 931100 (RFI URL pattern) both fire because there's a URL in a param. | No remote inclusion happens: the endpoint has no route in Vaultwarden at all (it 404s), and `DISABLE_ICON_DOWNLOAD=true` kills the server-side fetcher regardless. Other 931xxx rules still apply on other paths. |
 | 932200 | 2 (request args) | On `/icons/change-password-uri?uri=<url>`: OAuth login URLs with `scope=openid+profile`, CRS reads the `+` as a space. | Target-scoped (`ARGS:uri`, `100066`). |
 | 934110 | 2 (request args) | Same place: a saved login for a local address (`http://localhost:8080`) looks like SSRF. | Target-scoped (`ARGS:uri`, `100067`). Nothing on the server ever fetches the URL. |
-| the `attack-sqli` / `-rce` / `-xss` / `-lfi` rules | 2 (request body) | Encrypted text, tokens and hashes that happen to look like an attack. | The value gate and its single-field versions (`100080`-`100089`, `100091`), see above. |
+| the `attack-sqli` / `-rce` / `-xss` / `-lfi` rules | 2 (request body) | Encrypted text, tokens and hashes that happen to look like an attack. | The value gate and its single-field versions (`100080`-`100089`, `100091`, `100095`), see above. |
 | 942430 | 2 (request args) | The whole URL in `/icons/change-password-uri?uri=<url>` has more special characters than the rule allows. | Target-scoped (`ARGS:uri`, `100092`). Only +3, so it takes a second rule to block. The tokens that used to trip it are covered by `100083`-`100086`. The PL3 / PL4 siblings 942431 / 942432 are pre-staged commented in the same file. |
 | 953101 | 4 (response body) | Vaultwarden's English `/locales/<lang>/messages.json` legitimately contains the literal phrase "file size is" in i18n error messages, which 953101 looks for as a PHP error-string signature. | Verified from `modsec_audit.log` (4 hits / 4 days). Vaultwarden is Rust, not PHP, so the rule is structurally an FP for this app. Scoped to `/locales/`. Lives in **`exclusions-after-crs.conf`**. |
 | 950100 | 3 (response status) | Counts every 5xx as a leak and cuts the connection, so the apps can't tell that Vaultwarden is down or has an error. | Removed everywhere (`SecRuleRemoveById`), the leak rules 951-955 stay on. Lives in **`exclusions-after-crs.conf`**. |
