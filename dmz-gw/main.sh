@@ -20,7 +20,8 @@
 #   - apt-get autoremove --purge + apt-get clean
 #   - Squid check: old -> new version in the report when it was updated
 #     (Discord @s on it), and a problem when `squid -k parse` fails, Squid
-#     isn't running or its AppArmor profile is no longer enforced
+#     isn't running, its AppArmor profile is no longer enforced or it isn't
+#     writing to access.log (Wazuh reads that)
 #   - 30-day log retention
 #   - reboot only if needed; otherwise recreate the containers when an image
 #     changed (start-containers.sh, as at boot), then check both are running
@@ -512,6 +513,14 @@ fi
 if ! grep -qxF '/usr/sbin/squid (enforce)' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
     log "ERROR: Squid's AppArmor profile is not enforced"
     MAINT_ERRORS+=("Squid's AppArmor profile is not enforced (aa-status)")
+fi
+# After the log rotation Squid has to start a new access.log. If it doesn't
+# (PID path in /etc/logrotate.d/squid), it keeps writing into the renamed
+# one, and the Wazuh agent stops seeing Squid at its next restart.
+SQUID_LOG="/var/log/squid/access.log"
+if [[ ! -f "$SQUID_LOG" || "$SQUID_LOG.1" -nt "$SQUID_LOG" ]]; then
+    log "ERROR: Squid isn't writing to $SQUID_LOG"
+    MAINT_ERRORS+=("Squid isn't writing to access.log, so its denials don't reach Wazuh (check /etc/logrotate.d/squid)")
 fi
 
 # ---- log retention -------------------------------------------------------

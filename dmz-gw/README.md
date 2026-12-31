@@ -162,6 +162,16 @@ nightly apt run patches it. Hardened so that no part of it runs as root:
 | `/etc/systemd/system/squid.service.d/hardening.conf` | [`squid/systemd-hardening.conf`](squid/systemd-hardening.conf) | runs as `proxy` (no root parent), no capabilities, read-only system except its log and spool, syscall filter, AppArmor profile, IP filter |
 | `/etc/apparmor.d/local/usr.sbin.squid` | [`squid/apparmor-local-usr.sbin.squid`](squid/apparmor-local-usr.sbin.squid) | lets the profile run `squid-gnutls`: the parent re-executes itself for its worker (`execvp(argv[0])`), and Debian's profile only allows `/usr/sbin/squid` |
 
+- **Log rotation**: Debian's `/etc/logrotate.d/squid` looks for the pid file in
+  its default place and silently skips Squid when it isn't there. Squid then
+  never starts a new `access.log`, and Wazuh stops seeing its denials. So it
+  has to point to the new path:
+
+  ```bash
+  sudo sed -i 's#/run/squid\.pid#/run/squid/squid.pid#' /etc/logrotate.d/squid
+  ```
+
+  Check: `sudo logrotate -f /etc/logrotate.d/squid` leaves a new `access.log`.
 - **AppArmor**: Debian ships `/etc/apparmor.d/usr.sbin.squid` but disables it
   (symlink in `/etc/apparmor.d/disable/`). Removing the symlink and loading
   the profile turns it on; the drop-in also names it (`AppArmorProfile=`),
@@ -253,8 +263,8 @@ VM's DNS and Squid:
    retry, `autoremove --purge`, `clean`. Edited config files are kept
    (`--force-confold`).
 4. Squid check: a new version is reported (Discord @), and it's a problem
-   when `squid -k parse` fails, Squid isn't running or its AppArmor profile
-   is no longer enforced.
+   when `squid -k parse` fails, Squid isn't running, its AppArmor profile
+   is no longer enforced or it isn't writing to `access.log`.
 5. Reboots only when needed (`/var/run/reboot-required` or a newer kernel,
    via `needrestart`). Without a reboot, new images go live through
    `start-containers.sh` (a few seconds without DNS), and both containers
